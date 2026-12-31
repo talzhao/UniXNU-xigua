@@ -118,15 +118,22 @@ jobs:
             curl -fsSL -o "$vk_zip" "https://sdk.lunarg.com/sdk/download/latest/mac/vulkan_sdk.zip"
             unzip -q "$vk_zip" -d "$vk_dl"
             rm -f "$vk_zip"
-            vk_app=$(find "$vk_dl" -maxdepth 2 -name "InstallVulkan*.app" -type d | head -1)
-            vk_bin=$(find "$vk_app/Contents/MacOS" -maxdepth 1 -type f -perm +111 | head -1)
+            ls -la "$vk_dl"
+            vk_app=$(find "$vk_dl" -maxdepth 3 -name "*.app" -type d | head -1)
+            [ -n "$vk_app" ] || { echo "::error::No .app found in Vulkan SDK archive"; exit 1; }
+            vk_bin=$(find "$vk_app/Contents/MacOS" -maxdepth 1 -type f | head -1)
+            [ -n "$vk_bin" ] || { echo "::error::No installer binary in $vk_app/Contents/MacOS"; exit 1; }
+            chmod +x "$vk_bin"
             "$vk_bin" --root "$vk_root" --accept-licenses --default-answer --confirm-command install
             rm -rf "$vk_dl"
-            echo "$vk_root/macOS/bin" >> "$GITHUB_PATH"
-            export PATH="$vk_root/macOS/bin:$PATH"
+            vk_bindir=$(dirname "$(find "$vk_root" -name glslangValidator -type f | head -1)")
+            echo "Vulkan SDK bin dir: $vk_bindir"
+            ls -la "$vk_bindir/glslangValidator" "$vk_bindir/glslc" "$vk_bindir/spirv-val"
+            echo "$vk_bindir" >> "$GITHUB_PATH"
+            export PATH="$vk_bindir:$PATH"
             mkdir -p "$HB/bin"
             for vt in glslangValidator glslc spirv-val; do
-              [ -x "$vk_root/macOS/bin/$vt" ] && ln -sfn "$vk_root/macOS/bin/$vt" "$HB/bin/$vt"
+              ln -sfn "$vk_bindir/$vt" "$HB/bin/$vt"
             done
             # Pin preinstalled build tools so brew will not rebuild cmake/ninja/python from source as transitive deps.
             for pinned in cmake ninja pkgconf pkg-config python@3.12 python@3.13 python@3.14; do
