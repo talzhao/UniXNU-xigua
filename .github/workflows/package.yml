@@ -102,10 +102,11 @@ jobs:
           ARCH=$(uname -m)
           if [ "$ARCH" = x86_64 ]; then
             # Homebrew dropped macOS x86_64 bottles, so building llvm+z3 from source takes 3-5h.
-            # Install prebuilt LLVM >=21 (clang, lld, llvm-as with captures(none) support, llvm-objcopy, etc.) from conda-forge via micromamba (~20s).
+            # Install prebuilt LLVM >=21 tools + LLD (llvm-as with captures(none) support, llvm-objcopy, lld-link, etc.) from conda-forge (~20s).
+            # Intentionally omit conda-forge clang so Apple Xcode clang (/usr/bin/clang) stays first on PATH for macOS/iOS SDK framework headers.
             llvm_dir="$RUNNER_TEMP/llvm"
             curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$llvm_dir" -c conda-forge "llvm-tools>=21" "lld>=21" "clang>=21"
+            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$llvm_dir" -c conda-forge "llvm-tools>=21" "lld>=21"
             mkdir -p "$HB/opt"
             ln -sfn "$llvm_dir" "$HB/opt/llvm"
             ln -sfn "$llvm_dir" "$HB/opt/lld"
@@ -185,6 +186,8 @@ jobs:
           done
           [ -f Mu-Silicium/Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h ] || { echo "missing Font.h"; ok=0; }
           [ "$ok" = 1 ]
+          clang --version | head -2
+          clang --version | grep -qi "Apple clang" || { echo "::error::clang must be Apple clang, got $(which clang)"; exit 1; }
           xcodebuild -version
           echo "host $(uname -m), Homebrew $HB, $(sysctl -n hw.ncpu) cpus"
           echo "iphoneos SDK $(xcrun --sdk iphoneos --show-sdk-version), macosx SDK $(xcrun --sdk macosx --show-sdk-version)"
