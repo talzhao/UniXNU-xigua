@@ -216,6 +216,7 @@ jobs:
             for p in "$d"*.patch; do echo "apply $p in $path"; git -C "$path" apply "$(pwd)/$p"; done
           done
           cp ../UniXNU-aston/scripts/fileset-24A446-d94ap-symbols.json kits/XnuPrelink/fixtures/
+          python3 -c "from pathlib import Path; p=Path('scripts/build-adreno-metal-bridge.py'); s=p.read_text(); s2=s.replace('timeout=1800', 'timeout=7200'); p.write_text(s2); print('Patched build-adreno-metal-bridge.py timeout=1800->7200:', s != s2)"
       - name: platform seed
         env:
           seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
