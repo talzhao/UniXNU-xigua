@@ -111,12 +111,29 @@ jobs:
             mkdir -p "$HB/opt"
             ln -sfn "$llvm_dir" "$HB/opt/llvm"
             ln -sfn "$llvm_dir" "$HB/opt/lld"
+            # Download official LunarG Vulkan SDK (universal macOS prebuilt) for glslangValidator, glslc, spirv-val (~25s, zero compile).
+            vk_zip="$RUNNER_TEMP/vulkan_sdk.zip"
+            vk_dl="$RUNNER_TEMP/vk_dl"
+            vk_root="$RUNNER_TEMP/vulkan-sdk"
+            curl -fsSL -o "$vk_zip" "https://sdk.lunarg.com/sdk/download/latest/mac/vulkan_sdk.zip"
+            unzip -q "$vk_zip" -d "$vk_dl"
+            rm -f "$vk_zip"
+            vk_app=$(find "$vk_dl" -maxdepth 2 -name "InstallVulkan*.app" -type d | head -1)
+            vk_bin=$(find "$vk_app/Contents/MacOS" -maxdepth 1 -type f -perm +111 | head -1)
+            "$vk_bin" --root "$vk_root" --accept-licenses --default-answer --confirm-command install
+            rm -rf "$vk_dl"
+            echo "$vk_root/macOS/bin" >> "$GITHUB_PATH"
+            export PATH="$vk_root/macOS/bin:$PATH"
+            mkdir -p "$HB/bin"
+            for vt in glslangValidator glslc spirv-val; do
+              [ -x "$vk_root/macOS/bin/$vt" ] && ln -sfn "$vk_root/macOS/bin/$vt" "$HB/bin/$vt"
+            done
             # Pin preinstalled build tools so brew will not rebuild cmake/ninja/python from source as transitive deps.
             for pinned in cmake ninja pkgconf pkg-config python@3.12 python@3.13 python@3.14; do
               brew pin "$pinned" 2>/dev/null || true
             done
-            # Only install small/missing tools via brew (skip preinstalled cmake/ninja/rustup/pkgconf to avoid source rebuilds).
-            pkgs=(dtc mtools glslang shaderc spirv-tools bison blacktop/tap/ipsw)
+            # Only install remaining lightweight tools via brew (llvm/lld and glslang/shaderc/spirv-tools are prebuilt above).
+            pkgs=(dtc mtools bison blacktop/tap/ipsw)
             command -v cmake >/dev/null || pkgs+=(cmake)
             command -v ninja >/dev/null || pkgs+=(ninja)
             command -v pkg-config >/dev/null || pkgs+=(pkgconf)
@@ -153,7 +170,7 @@ jobs:
           # Fail fast, naming the tool, before the long build.
           export PATH="$HOME/.cargo/bin:$HB/opt/llvm/bin:$HB/opt/lld/bin:$HB/opt/bison/bin:$PATH"
           ok=1
-          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool mformat mcopy mtype ipsw; do
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool mformat mcopy mtype ipsw glslangValidator glslc spirv-val; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
