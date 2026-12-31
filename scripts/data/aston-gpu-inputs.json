@@ -4,8 +4,8 @@
     "files": {
       "qcom/sm8550/aston/a740_zap.mbn": {
         "bytes": 12088,
-        "sha256": "4cd366a9f23db4f1df392909fff915a7d36a1aba1f29b808b272727ff46af302",
-        "source": "PJA110 ColorOS T.48bb250-2379c65-237076d /vendor/firmware/a740_zap.mbn (adb pull, read only, 2026-12-17). The Ace 3 (PJE110) image pinned before was 39dad2d75b234c2664a3d8435d32debc50c933825056e6badf40eb409e8a8bbb."
+        "sha256": "d099257a17184b2e5076d21dae9aebeedf8456092e71a3c5ba3de147b2f31b3f",
+        "source": "PJA110 (7ebc041a) /vendor/firmware/a740_zap.mbn (pulled via su, read only, 2026-12-31). Previous PJA110 pin was 4cd366a9f23db4f1df392909fff915a7d36a1aba1f29b808b272727ff46af302."
       }
     }
   }

@@ -250,6 +250,7 @@ jobs:
         # (sheng-rerun-migration=1, aston-migration-rerun.patch) are out of the menu; the kernel still takes their arguments.
         run: |
           python3 UniXNU-aston/scripts/aston-payload-menu.py "$WORK/payload/payload.img" \
+            --default xnu \
             --variant "xnu-diag|iOS diag (logs)|log-sys=1 log-power=1 log-audio=1 log-wifi=1" \
             --variant "xnu-idle3|iOS deep idle 3 (test, logs)|armcpu-idle=3 log-sys=1 log-power=1 log-wifi=1" \
             --variant "xnu-dpu|iOS display survey (logs)|aston-dpu=1 log-sys=1 log-power=1 log-wifi=1"
@@ -304,3 +305,133 @@ jobs:
             ${{ env.WORK }}/payload/payload.img
             ${{ env.WORK }}/payload/payload.json
             ${{ env.WORK }}/payload/payload.img.menu.json
+
+  bootimg:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Download payload artifact from package job
+        uses: actions/download-artifact@v4
+        with:
+          name: aston-ios27
+          path: artifacts
+
+      - name: Checkout talzhao/uefi-aston (Stage-1 verified UEFI)
+        uses: actions/checkout@v4
+        with:
+          repository: talzhao/uefi-aston
+          path: uefi-aston
+          submodules: false
+          fetch-depth: 0
+
+      - name: Init Project Mu & OpenSSL submodules
+        working-directory: uefi-aston
+        run: |
+          for sub in Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl; do
+            git submodule update --init --recursive --depth 1 -- "$sub"
+          done
+
+      - name: Sparse-checkout Device-Binaries (aston + generic only)
+        working-directory: uefi-aston
+        run: |
+          rm -rf Binaries
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Project-Silicium/Device-Binaries.git Binaries
+          git -C Binaries sparse-checkout set aston generic
+
+      - name: Checkout UniXNU core (8d507ac for UniXNURamDiskDxe + uefi-chunks bootimg)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 8d507acef18c003e276199af3a72edecf27fa881
+          path: UniXNU-boot
+          submodules: false
+
+      - name: Init DarwinBoot submodule in UniXNU-boot
+        working-directory: UniXNU-boot
+        run: |
+          git submodule update --init --recursive -- drivers/DarwinBoot
+
+      - name: Apply xigua-stage1.patch and select PJA110 DTB
+        working-directory: uefi-aston
+        run: |
+          if [ -f xigua-stage1.patch ] && ! git apply --reverse --check xigua-stage1.patch >/dev/null 2>&1; then
+            git apply xigua-stage1.patch
+          fi
+          cp -f Resources/DTBs/xigua-fdt.dtb Resources/DTBs/aston.dtb
+
+      - name: Install build dependencies
+        working-directory: uefi-aston
+        run: |
+          sudo apt-get update
+          bash ./setup_env.sh -p apt
+          sudo apt-get install -y device-tree-compiler llvm clang
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        working-directory: uefi-aston
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install -r pip-requirements.txt
+
+      - name: Build Stage-1 verified SILICIUM_UEFI.fd
+        working-directory: uefi-aston
+        env:
+          UNIXNU_ROOT: ${{ github.workspace }}/UniXNU-boot
+        run: |
+          . .venv/bin/activate
+          python build_uefi.py -d aston -m 0 -r DEBUG
+
+      - name: Pack boot-xigua-ios27.img (header v4 + embedded uefi-chunks payload)
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          from types import SimpleNamespace
+
+          sys.path.insert(0, str(Path('UniXNU-boot/scripts').resolve()))
+          from unixnu import bootimg
+
+          out_dir = Path('boot-out').resolve()
+          out_dir.mkdir(parents=True, exist_ok=True)
+          ctx = SimpleNamespace(
+              board={
+                  'firmware': {'config': 'aston'},
+                  'bootimg': {
+                      'image': {
+                          'header_version': 4,
+                          'embed_ramdisk_in_kernel': True,
+                          'ramdisk_compression': 'uefi-chunks',
+                      }
+                  },
+              },
+              work=out_dir,
+              tree=Path('UniXNU-boot').resolve(),
+          )
+          bootimg.build(
+              ctx,
+              uefi=Path('uefi-aston').resolve(),
+              fd=Path('uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd').resolve(),
+              dtb=Path('uefi-aston/Resources/DTBs/xigua-fdt.dtb').resolve(),
+              ramdisk=Path('artifacts/payload.img').resolve(),
+              output=out_dir / 'boot-xigua-ios27.img',
+          )
+          PY
+          ls -lh boot-out/boot-xigua-ios27.img boot-out/boot.json
+
+      - name: Upload boot-xigua-ios27 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-xigua-ios27
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            boot-out/boot-xigua-ios27.img
+            boot-out/boot.json
+            uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
