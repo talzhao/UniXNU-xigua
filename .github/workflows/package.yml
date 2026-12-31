@@ -102,15 +102,15 @@ jobs:
           ARCH=$(uname -m)
           if [ "$ARCH" = x86_64 ]; then
             # Homebrew dropped macOS x86_64 bottles, so building llvm+z3 from source takes 3-5h.
-            # Download official prebuilt LLVM 19.1.7 (includes clang, lld, llvm-objcopy, llvm-as, etc.) in ~15s.
+            # Install prebuilt LLVM >=21 (clang, lld, llvm-as with captures(none) support, llvm-objcopy, etc.) from conda-forge via micromamba (~20s).
             llvm_dir="$RUNNER_TEMP/llvm"
-            mkdir -p "$llvm_dir"
-            gh release download llvmorg-19.1.7 -R llvm/llvm-project -p LLVM-19.1.7-macOS-X64.tar.xz -D "$RUNNER_TEMP"
-            tar -xJf "$RUNNER_TEMP/LLVM-19.1.7-macOS-X64.tar.xz" --strip-components=1 -C "$llvm_dir"
-            rm -f "$RUNNER_TEMP/LLVM-19.1.7-macOS-X64.tar.xz"
+            curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$llvm_dir" -c conda-forge "llvm-tools>=21" "lld>=21" "clang>=21"
             mkdir -p "$HB/opt"
             ln -sfn "$llvm_dir" "$HB/opt/llvm"
             ln -sfn "$llvm_dir" "$HB/opt/lld"
+            "$HB/opt/llvm/bin/llvm-as" --version
+            echo 'define void @t(ptr captures(none) %p) { ret void }' | "$HB/opt/llvm/bin/llvm-as" -o /dev/null
             # Download official LunarG Vulkan SDK (universal macOS prebuilt) for glslangValidator, glslc, spirv-val (~25s, zero compile).
             vk_zip="$RUNNER_TEMP/vulkan_sdk.zip"
             vk_dl="$RUNNER_TEMP/vk_dl"
