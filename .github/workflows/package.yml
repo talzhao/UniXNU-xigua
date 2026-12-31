@@ -478,7 +478,7 @@ jobs:
               uefi=Path('uefi-aston').resolve(),
               fd=Path('uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd').resolve(),
               dtb=Path('uefi-aston/Resources/DTBs/xigua-fdt.dtb').resolve(),
-              ramdisk=Path('artifacts/payload.img').resolve(),
+              ramdisk=next(Path('artifacts').rglob('payload.img')).resolve(),
               output=out_dir / 'boot-xigua-ios27.img',
           )
           PY
