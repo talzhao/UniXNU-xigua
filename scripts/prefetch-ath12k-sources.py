@@ -30,9 +30,19 @@ def main():
         if directory.exists():
             print(f'ok    {name}: {directory} exists')
             continue
-        git('clone', '--depth', '1', '--branch', source['ref'], '--filter=blob:none', '--no-checkout', source['url'], str(directory))
+        directory.mkdir(parents=True, exist_ok=True)
+        git('-C', str(directory), 'init', '-q')
+        git('-C', str(directory), 'remote', 'add', 'origin', source['url'])
         git('-C', str(directory), 'sparse-checkout', 'set', '--no-cone', *source['paths'])
-        git('-C', str(directory), 'read-tree', '-mu', 'HEAD')
+        # Fetch the exact locked commit (avoid breaking when upstream moving branches like releng/15.1 advance).
+        rc = subprocess.run(
+            ['git', '-C', str(directory), 'fetch', '--depth', '1', '--filter=blob:none', 'origin', source['commit']]
+        ).returncode
+        if rc == 0:
+            git('-C', str(directory), 'checkout', '-q', 'FETCH_HEAD')
+        else:
+            git('-C', str(directory), 'fetch', '--depth', '64', '--filter=blob:none', 'origin', source['ref'])
+            git('-C', str(directory), 'checkout', '-q', source['commit'])
         head = subprocess.run(['git', '-C', str(directory), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
         if head != source['commit']:
             raise SystemExit(f'{name}: {source["ref"]} is {head}, the lock expects {source["commit"]}')

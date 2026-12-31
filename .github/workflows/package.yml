@@ -93,6 +93,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           # Homebrew lives in /opt/homebrew on arm64 images and /usr/local on Intel ones.
@@ -110,6 +111,10 @@ jobs:
             mkdir -p "$HB/opt"
             ln -sfn "$llvm_dir" "$HB/opt/llvm"
             ln -sfn "$llvm_dir" "$HB/opt/lld"
+            # Pin preinstalled build tools so brew will not rebuild cmake/ninja/python from source as transitive deps.
+            for pinned in cmake ninja pkgconf pkg-config python@3.12 python@3.13 python@3.14; do
+              brew pin "$pinned" 2>/dev/null || true
+            done
             # Only install small/missing tools via brew (skip preinstalled cmake/ninja/rustup/pkgconf to avoid source rebuilds).
             pkgs=(dtc mtools glslang shaderc spirv-tools bison blacktop/tap/ipsw)
             command -v cmake >/dev/null || pkgs+=(cmake)
