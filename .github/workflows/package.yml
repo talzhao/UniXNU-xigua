@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-${{ github.ref }}
+  group: package-${{ github.ref }}-${{ inputs.runner || 'macos-26-intel' }}
   cancel-in-progress: true
 
 env:
@@ -92,19 +92,45 @@ jobs:
       - name: tools
         env:
           GH_TOKEN: ${{ github.token }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          # GitHub's release download answered 504 to brew for ipsw's archive in two runs (42464807991, 42470712683): retry, and if
-          # ipsw is still missing take the same archive through the GitHub API, which kept working, checked against its SHA-256.
-          for attempt in 1 2 3; do
-            brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup blacktop/tap/ipsw && break
-            echo "::warning::brew install failed (attempt $attempt)"; sleep 45
-          done
           # Homebrew lives in /opt/homebrew on arm64 images and /usr/local on Intel ones.
           HB=$(brew --prefix)
           echo "HB=$HB" >> "$GITHUB_ENV"
+          ARCH=$(uname -m)
+          if [ "$ARCH" = x86_64 ]; then
+            # Homebrew dropped macOS x86_64 bottles, so building llvm+z3 from source takes 3-5h.
+            # Download official prebuilt LLVM 19.1.7 (includes clang, lld, llvm-objcopy, llvm-as, etc.) in ~15s.
+            llvm_dir="$RUNNER_TEMP/llvm"
+            mkdir -p "$llvm_dir"
+            gh release download llvmorg-19.1.7 -R llvm/llvm-project -p LLVM-19.1.7-macOS-X64.tar.xz -D "$RUNNER_TEMP"
+            tar -xJf "$RUNNER_TEMP/LLVM-19.1.7-macOS-X64.tar.xz" --strip-components=1 -C "$llvm_dir"
+            rm -f "$RUNNER_TEMP/LLVM-19.1.7-macOS-X64.tar.xz"
+            mkdir -p "$HB/opt"
+            ln -sfn "$llvm_dir" "$HB/opt/llvm"
+            ln -sfn "$llvm_dir" "$HB/opt/lld"
+            # Only install small/missing tools via brew (skip preinstalled cmake/ninja/rustup/pkgconf to avoid source rebuilds).
+            pkgs=(dtc mtools glslang shaderc spirv-tools bison blacktop/tap/ipsw)
+            command -v cmake >/dev/null || pkgs+=(cmake)
+            command -v ninja >/dev/null || pkgs+=(ninja)
+            command -v pkg-config >/dev/null || pkgs+=(pkgconf)
+            command -v rustup >/dev/null || pkgs+=(rustup)
+            for attempt in 1 2 3; do
+              brew install "${pkgs[@]}" && break
+              echo "::warning::brew install failed (attempt $attempt)"; sleep 45
+            done
+          else
+            # GitHub's release download answered 504 to brew for ipsw's archive in two runs (42464807991, 42470712683): retry, and if
+            # ipsw is still missing take the same archive through the GitHub API, which kept working, checked against its SHA-256.
+            for attempt in 1 2 3; do
+              brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup blacktop/tap/ipsw && break
+              echo "::warning::brew install failed (attempt $attempt)"; sleep 45
+            done
+          fi
           if ! command -v ipsw >/dev/null; then
             # The pinned fallback archive is the arm64 build; an Intel runner has no checked fallback.
-            [ "$(uname -m)" = arm64 ] || { echo "::error::ipsw missing and no checked x86_64 fallback"; exit 1; }
+            [ "$ARCH" = arm64 ] || { echo "::error::ipsw missing and no checked x86_64 fallback"; exit 1; }
             dir="$RUNNER_TEMP/ipsw"; archive=ipsw_3.1.743_macOS_arm64_extras.tar.gz
             gh release download v3.1.743 -R blacktop/ipsw -p "$archive" -D "$dir"
             echo "c7da3f9fba1901a608e81d06269f4050f60a5b55ebf7418535336bb9c8810eba  $dir/$archive" | shasum -a 256 -c -
