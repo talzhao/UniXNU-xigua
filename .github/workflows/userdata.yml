@@ -1,0 +1,167 @@
+name: userdata-root
+
+# Lightweight macOS workflow to build ONLY the 32 GiB unixnu partition root image (OS + SystemOS)
+# from the official iOS 27.0.1 (24A446) IPSW using macOS /usr/bin/aea + hdiutil.
+# Compresses with zstd and splits into 1800 MiB chunks uploaded ONLY as 1-day Actions Artifacts
+# (never Releases). Download and delete the run immediately after.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Hosted macOS runner (needs /usr/bin/aea and hdiutil)"
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
+      zstd_level:
+        description: "zstd compression level (1-6; 3 is fast and compact)"
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userdata-root-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WORK: UniXNU/out/aston/ios-27.0.1-24A446/aston_ios27
+
+jobs:
+  userdata:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: UniXNU-aston
+
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 00f47f6875749dec49bb782718dff1de28006856
+          path: UniXNU
+          submodules: false
+
+      - name: Apply iOS 27 profile patches to UniXNU
+        working-directory: UniXNU
+        run: |
+          for p in ../UniXNU-aston/unixnu-patches/*.patch; do
+            echo "apply $p"
+            git apply "$p"
+          done
+
+      - name: Install ipsw and zstd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            brew install zstd blacktop/tap/ipsw && break
+            echo "::warning::brew install failed (attempt $attempt)"; sleep 30
+          done
+          HB=$(brew --prefix)
+          echo "$HB/bin" >> "$GITHUB_PATH"
+          export PATH="$HB/bin:$PATH"
+          for t in aea hdiutil ipsw zstd shasum split; do
+            command -v "$t" >/dev/null || { echo "::error::missing tool: $t"; exit 1; }
+          done
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Fetch IPSW and build userdata-root.img
+        working-directory: UniXNU
+        env:
+          UNIXNU_DEVICE: ${{ github.workspace }}/UniXNU-aston
+        run: |
+          trap 'df -h . || true' EXIT
+          ./unixnu defconfig aston_ios27_defconfig -D ../UniXNU-aston
+          ./unixnu ipsw fetch -D ../UniXNU-aston
+          ./unixnu build userdata -D ../UniXNU-aston
+          ls -lh out/aston/ios-27.0.1-24A446/aston_ios27/userdata/
+
+      - name: Compress with zstd and split into 1800 MiB chunks
+        run: |
+          set -euo pipefail
+          UD="$WORK/userdata"
+          OUT="userdata-dist"
+          mkdir -p "$OUT"
+          cp "$UD/userdata-root.json" "$OUT/"
+
+          echo "Hashing raw userdata-root.img ..."
+          (cd "$UD" && shasum -a 256 userdata-root.img) > "$OUT/SHA256SUMS.txt"
+
+          echo "Compressing userdata-root.img with zstd -T0 -${{ inputs.zstd_level }} ..."
+          zstd -T0 -"${{ inputs.zstd_level }}" --rm "$UD/userdata-root.img" -o "$OUT/userdata-root.img.zst"
+          (cd "$OUT" && shasum -a 256 userdata-root.img.zst) >> "$OUT/SHA256SUMS.txt"
+
+          echo "Splitting into 1800 MiB parts ..."
+          split -b 1800m "$OUT/userdata-root.img.zst" "$OUT/userdata-root.img.zst.part-"
+          rm -f "$OUT/userdata-root.img.zst"
+          (cd "$OUT" && shasum -a 256 userdata-root.img.zst.part-*) >> "$OUT/SHA256SUMS.txt"
+
+          ls -lh "$OUT"
+          cat "$OUT/SHA256SUMS.txt"
+
+      - name: Upload metadata and SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-meta
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            userdata-dist/userdata-root.json
+            userdata-dist/SHA256SUMS.txt
+
+      - name: Upload part aa
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-aa
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-aa
+
+      - name: Upload part ab
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-ab
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-ab
+
+      - name: Upload part ac
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-ac
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-ac
+
+      - name: Upload part ad
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-ad
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-ad
+
+      - name: Upload part ae
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-ae
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-ae
+
+      - name: Upload part af
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-part-af
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+          path: userdata-dist/userdata-root.img.zst.part-af
