@@ -126,14 +126,14 @@ jobs:
             chmod +x "$vk_bin"
             "$vk_bin" --root "$vk_root" --accept-licenses --default-answer --confirm-command install
             rm -rf "$vk_dl"
-            vk_bindir=$(dirname "$(find "$vk_root" -name glslangValidator -type f | head -1)")
+            vk_bindir=$(dirname "$(find "$vk_root" -name glslc -type f | head -1)")
             echo "Vulkan SDK bin dir: $vk_bindir"
             ls -la "$vk_bindir/glslangValidator" "$vk_bindir/glslc" "$vk_bindir/spirv-val"
             echo "$vk_bindir" >> "$GITHUB_PATH"
             export PATH="$vk_bindir:$PATH"
             mkdir -p "$HB/bin"
-            for vt in glslangValidator glslc spirv-val; do
-              ln -sfn "$vk_bindir/$vt" "$HB/bin/$vt"
+            for vt in glslang glslangValidator glslc spirv-val; do
+              [ -e "$vk_bindir/$vt" ] && ln -sfn "$vk_bindir/$vt" "$HB/bin/$vt"
             done
             # Pin preinstalled build tools so brew will not rebuild cmake/ninja/python from source as transitive deps.
             for pinned in cmake ninja pkgconf pkg-config python@3.12 python@3.13 python@3.14; do
