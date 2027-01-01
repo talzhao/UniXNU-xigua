@@ -189,7 +189,7 @@ confirm_args = ["data-reset=1", "data-reset=2"]
 
 [payload.adt]
 chip_id = "8142"
-owned_memory_size = "0x130000000"
+owned_memory_size = "0x300000000"
 packed_data_ramdisk = true
 persistent_data = true
 unique_chip_id = "required"
@@ -218,8 +218,8 @@ thin-bezel = 1
 sleep-disabled = 1
 # No Apple PMGR or SEP: report a virtual platform, so AMFI does not wait for an ApplePMGRNub (as the reference board).
 vmm-present = 1
-# memory/64K + 1024 for the owned 4864 MiB (the reference value).
-"kern.maxvnodes" = 78848
+# Keep at 32768 (per upstream UniXNU-sheng) to save wired memory instead of scaling with 12 GiB.
+"kern.maxvnodes" = 32768
 
 [adt.chosen.u32]
 # SM8550 has no CTRR.
