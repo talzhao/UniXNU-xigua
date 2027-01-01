@@ -188,6 +188,19 @@ extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
 extern volatile int32_t native_adsp_audio[8] __attribute__((weak_import));
 extern volatile int32_t native_mic_stats[16] __attribute__((weak_import));
+extern volatile int32_t native_video_stats[24] __attribute__((weak_import));
+extern char native_video_text[128] __attribute__((weak_import));
+extern volatile uint32_t vt_host_sessions __attribute__((weak_import));
+extern volatile uint32_t vt_host_frames_in __attribute__((weak_import));
+extern volatile uint32_t vt_host_frames_out __attribute__((weak_import));
+extern volatile uint32_t vt_host_errors __attribute__((weak_import));
+extern volatile uint32_t vt_host_frames_dropped __attribute__((weak_import));
+extern volatile uint32_t vt_host_frames_skipped __attribute__((weak_import));
+extern volatile uint32_t vt_host_error_stage __attribute__((weak_import));
+extern volatile int32_t vt_host_error_value __attribute__((weak_import));
+extern volatile uint32_t vt_host_replies __attribute__((weak_import));
+extern volatile uint32_t vt_host_unknown __attribute__((weak_import));
+extern volatile uint32_t vt_host_trace_count __attribute__((weak_import));
 extern volatile int32_t native_audio_service[8] __attribute__((weak_import));
 extern volatile uint64_t native_audio_clock[4] __attribute__((weak_import));
 extern volatile int32_t native_audio_sync[5] __attribute__((weak_import));
@@ -1404,6 +1417,31 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     snprintf(row, sizeof row, "[touch jitter] frames=%u mean=%u max=%u smoothed mean=%u max=%u (0.1 px)", native_touch_jitter[0],
              native_touch_jitter[1] / native_touch_jitter[0], native_touch_jitter[2], &native_touch_hold ? native_touch_hold[8] / native_touch_jitter[0] : 0,
              &native_touch_hold ? native_touch_hold[9] : 0);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_video_stats) {
+    char row[260];
+    const volatile int32_t *vs = native_video_stats;
+    snprintf(row, sizeof row, "[video] st=%d err=%d irq=%d work=%d pwr=%d state=%d syserr=%d rec=%d susp=%d res=%d fw=%d cc=%x scm=%x/%x rpmh=%x tbl=%d map=%d live=%d ver=%.64s",
+             vs[0], vs[1], vs[2], vs[3], vs[4], vs[5], vs[6], vs[7], vs[8], vs[9], vs[10],
+             (unsigned)vs[11], (unsigned)vs[12], (unsigned)vs[13], (unsigned)vs[14], vs[15], vs[16], vs[17],
+             &native_video_text ? native_video_text : "");
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&vt_host_sessions) {
+    char row[220];
+    snprintf(row, sizeof row, "[vt] sess=%u in=%u out=%u drop=%u skip=%u err=%u stg=%u val=%d rep=%u unk=%u tr=%u",
+             vt_host_sessions,
+             &vt_host_frames_in ? vt_host_frames_in : 0,
+             &vt_host_frames_out ? vt_host_frames_out : 0,
+             &vt_host_frames_dropped ? vt_host_frames_dropped : 0,
+             &vt_host_frames_skipped ? vt_host_frames_skipped : 0,
+             &vt_host_errors ? vt_host_errors : 0,
+             &vt_host_error_stage ? vt_host_error_stage : 0,
+             &vt_host_error_value ? vt_host_error_value : 0,
+             &vt_host_replies ? vt_host_replies : 0,
+             &vt_host_unknown ? vt_host_unknown : 0,
+             &vt_host_trace_count ? vt_host_trace_count : 0);
     at = put(out, at, cap, row, sizeof row);
   }
   // Distinct path lookups that failed for MobileSafari (S) and lsd (L): errno and path, in the order they first failed.

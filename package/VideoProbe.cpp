@@ -154,7 +154,9 @@ struct Video {
     struct qcom_iris_mmu mmu;
     TablePages tables;
     QcomIrisBuffer uc;
-    bool voted, ready, initSignalled;
+    bool voted, mm1On, ready, initSignalled;
+    QcomRscLayout rscLayout;
+    uint32_t mm1Addr;
     IOSimpleLock *irqLock;
     unsigned irqDepth;
     volatile uint32_t irqPending;
@@ -218,10 +220,28 @@ ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64
 bool scmOk(const ScmResult &r) {return r.x0 == 0 && r.x1 == 0;}
 constexpr uint32_t kSvcBoot = 0x01, kBootSetRemoteState = 0x0a, kSvcMp = 0x0c, kMpVideoVar = 0x08;
 
-// ---- RPMh: MMCX and MXC at nominal, MM1 enabled; raised once, never lowered ----
+// ---- RPMh: MMCX and MXC raised once and kept safe for shared MDSS/DPU; MM1 gated off when idle ----
+void setMm1(bool enable)
+{
+    if (!v.mm1Addr || !v.rsc.va || v.mm1On == enable) return;
+    AppsSmmuLock guard;
+    QcomRpmhWrite writes[16];
+    const uint32_t address = v.mm1Addr;
+    // bcm_mm1 has an enable mask: BCM_TCS_CMD(commit, valid, vote_x 0, vote_y enable_mask)
+    const uint32_t value = (1u << 30) | (1u << 29) | (enable ? 1u : 0u);
+    const unsigned n = qcom_rpmh_active_request(&v.rscLayout, kOwnedTcs, &address, &value, 1, writes, 16);
+    for (unsigned i = 0; i < n; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
+    IOSleep(2);
+    const unsigned m = qcom_rpmh_finish(&v.rscLayout, kOwnedTcs, writes, 16);
+    for (unsigned i = 0; i < m; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
+    v.mm1On = enable;
+}
 bool vote()
 {
-    if (v.voted) return true;
+    if (v.voted) {
+        setMm1(true);
+        return true;
+    }
     uint8_t *db = static_cast<uint8_t *>(IOMallocData(kCmdDbSize));
     Window dbw = {};
     bool ok = db && mapWindow(dbw, kCmdDb, kCmdDbSize) && (v.rsc.va || mapWindow(v.rsc, kRsc, 0x10000));
@@ -246,10 +266,13 @@ bool vote()
             for (unsigned i = 0; i < m; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
         };
         if (ok) {
+            v.rscLayout = layout;
+            v.mm1Addr = mm1.address;
             send(mxc.address, mxcLevel);
             send(mmcx.address, mmcxLevel);
             // bcm_mm1 has an enable mask: BCM_TCS_CMD(commit, valid, vote_x 0, vote_y enable_mask 1)
             send(mm1.address, 1u << 30 | 1u << 29 | 1u);
+            v.mm1On = true;
         }
     }
     unmap(dbw);
@@ -280,7 +303,12 @@ void powerOffHardware(void *)
     (void)sm8550_video_cc_hardware_mode(&v.ccIo, &v.cc, false);
     sm8550_video_cc_hardware_off(&v.ccIo, &v.cc);
 }
-void powerOffController(void *) {sm8550_video_cc_controller_off(&v.ccIo, &v.cc);}
+void powerOffController(void *)
+{
+    sm8550_video_cc_controller_off(&v.ccIo, &v.cc);
+    // Gate MM1 bus clock off while idle; keep MMCX/MXC nominal because display/DPU shares them with no separate vote.
+    setMm1(false);
+}
 
 static constexpr char kVideoObject[] = "Video";
 int fileRead(void *, uint64_t offset, void *to, size_t length)
