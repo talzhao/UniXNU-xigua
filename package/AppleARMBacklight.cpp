@@ -114,7 +114,7 @@ class ShengBacklight : public IOService {
     uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0;
     uint32_t lastLitLevel = kPanelDefaultLevel, sleepFrames = 0;
     uint64_t start = 0, period = 0;
-    bool irqMode = false, published = false, waitingWake = false;
+    bool irqMode = false, published = false, quietWait = false, waitingWake = false;
 
     static uint32_t shownFrames() {return &native_legacy_swapstat ? native_legacy_swapstat[9] : 0;}
     static uint64_t now() {return mach_absolute_time();}
@@ -257,11 +257,26 @@ class ShengBacklight : public IOService {
         if (elapsed < self->period)
             next = (uint32_t)((int64_t)self->from + ((int64_t)self->to - (int64_t)self->from) * (int64_t)elapsed / (int64_t)self->period);
         if (next != self->level) {self->setLevel(next); self->level = next;}
-        if (next != self->to) sender->setTimeoutMS(kStepMs);
+        if (next != self->to) {
+            sender->setTimeoutMS(kStepMs);
+        } else if (self->to == 0 && gPanel && &native_legacy_swapstat && self->wakeTimer) {
+            // Only arm wake-restore after fade truly hits level 0, then wait 180 ms quiet window before sampling shownFrames().
+            self->waitingWake = false;
+            self->quietWait = true;
+            self->wakeTimer->setTimeoutMS(180);
+        }
     }
     static void wakeTick(OSObject *owner, IOTimerEventSource *sender) {
         ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
-        if (!self || !self->waitingWake) return;
+        if (!self) return;
+        if (self->quietWait) {
+            self->quietWait = false;
+            self->sleepFrames = shownFrames();
+            self->waitingWake = true;
+            sender->setTimeoutMS(50);
+            return;
+        }
+        if (!self->waitingWake) return;
         if (shownFrames() != self->sleepFrames) {
             self->waitingWake = false;
             const uint32_t restore = self->lastLitLevel > 0 ? self->lastLitLevel : kPanelDefaultLevel;
@@ -276,12 +291,11 @@ class ShengBacklight : public IOService {
     void beginFade(uint32_t goal, uint32_t milliseconds) {
         if (goal > 0) {
             lastLitLevel = goal;
-            if (waitingWake) {waitingWake = false; if (wakeTimer) wakeTimer->cancelTimeout();}
-        } else if (gPanel && &native_legacy_swapstat && wakeTimer) {
-            // Only arm wake-restore on a true sleep request (goal == 0), never on manual min non-zero brightness.
-            sleepFrames = shownFrames();
-            waitingWake = true;
-            wakeTimer->setTimeoutMS(50);
+            if (quietWait || waitingWake) {quietWait = false; waitingWake = false; if (wakeTimer) wakeTimer->cancelTimeout();}
+        } else if (wakeTimer) {
+            quietWait = false;
+            waitingWake = false;
+            wakeTimer->cancelTimeout();
         }
         fade->cancelTimeout();
         from = level;
