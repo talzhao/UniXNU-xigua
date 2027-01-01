@@ -350,6 +350,15 @@ jobs:
             ${{ env.WORK }}/tree/build/xnu/fileset-reference/*/omitted-unavailable-forced-exports.json
       # A failed prelink can be rerun offline with emit_prelink.py and the iPhone17,2 kernelcache: the native kernel, the
       # release reference it is matched with, and the pairing map, so one CI run is enough to bisect a layout or binding error.
+      - name: print prelink log on failure
+        if: failure()
+        run: |
+          if [ -f "${{ env.WORK }}/logs/prelink.log" ]; then
+            echo "=== tail of logs/prelink.log ==="
+            tail -n 200 "${{ env.WORK }}/logs/prelink.log"
+          else
+            echo "logs/prelink.log not found"
+          fi
       - name: prelink inputs
         if: failure() && !inputs.private_release
         uses: actions/upload-artifact@v4

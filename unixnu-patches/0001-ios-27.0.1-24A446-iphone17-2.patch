@@ -155,7 +155,7 @@ index 0000000..99cedde
 +"kernel" = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
 +# sha256 of the decompressed arm64e Mach-O (kernelcache.release.iphone17, MH_FILESET, 305 entries).
 +"kernelcache_sha256" = "fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95"
-+"slide" = "-0x1800000"
++"slide" = "-0x3000000"
 +# The AMFI wrapper that calls _initializeAppleMobileFileIntegrity and returns 0: iPad17,3 0xfffffe00092551ac ported to
 +# this kernelcache (AppleMobileFileIntegrity __TEXT_EXEC+0xe7ec, masked code verified; UniXNU-ishtar scripts/kc-port.py).
 +"early_security_init" = "com.apple.driver.AppleMobileFileIntegrity=0xfffffff00921000c"
