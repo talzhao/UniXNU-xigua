@@ -533,11 +533,24 @@ for stem, extra in ([('WifiNet', ('-I', str(WIFI / 'include')))] if WITH_WIFI el
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
     board_objects.append(board_dir / (stem + '.late.o'))
 # NativeIOA2Audio: pure-kernel IOAudio2Device endpoints (replaces ShengAudioService.cpp).
+# Emit assembly (-S) and rewrite via upstream scripts/patch_ioa2_asm.py for late OSMetaClass registration + PAC verification.
 ioa2_flags = ('-I', str(IOA2 / 'include'))
 compile_c(IOA2 / 'src/NativeIOA2Core.c', board_dir / 'NativeIOA2Core.o', extra=ioa2_flags)
-compile_cpp(IOA2 / 'src/NativeIOA2Audio.cpp', board_dir / 'NativeIOA2Audio.o', ioa2_flags)
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeIOA2Audio.cpp',
-     board_dir / 'NativeIOA2Audio.o', board_dir / 'NativeIOA2Audio.late.o'])
+ioa2_raw_s = board_dir / 'NativeIOA2Audio.raw.s'
+ioa2_patched_s = board_dir / 'NativeIOA2Audio.s'
+compile_cpp(IOA2 / 'src/NativeIOA2Audio.cpp', ioa2_raw_s, ('-S', *ioa2_flags))
+ioa2_kc_candidates = (
+    ROOT / 'build/ipsw/kernelcache.decompressed',
+    ROOT / '.cache/ipsw/24A446/kernelcache.decompressed',
+    ROOT / 'out/ipsw/24A446/kernelcache.decompressed',
+)
+ioa2_kc = next((p for p in ioa2_kc_candidates if p.is_file()), None)
+ioa2_patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py', '--in', ioa2_raw_s, '--out', ioa2_patched_s]
+if ioa2_kc is not None:
+    ioa2_patch_cmd += ['--kernelcache', ioa2_kc]
+run(ioa2_patch_cmd)
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c',
+     ioa2_patched_s, '-o', board_dir / 'NativeIOA2Audio.late.o'])
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c',
      IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S', '-o', board_dir / 'IOAudio2Bindings.o'])
 board_objects += [board_dir / 'NativeIOA2Core.o', board_dir / 'NativeIOA2Audio.late.o', board_dir / 'IOAudio2Bindings.o']

@@ -56,6 +56,12 @@ extern "C" {volatile int32_t native_audio_passed;}   // buffer answers command()
 extern "C" {volatile uint32_t native_audio_amps[TFA9874_AMPS][4];}
 // TFA9874 playing-state register dump (0x00..0x15) per amplifier, for SHLOG001 diagnostics.
 extern "C" {volatile uint16_t native_audio_tfa_regs[TFA9874_AMPS][22];}
+// Extended TFA9874 dump: 0x20..0x27 (0..7), 0x50..0x58 (8..16), 0x60..0x76 (17..39).
+extern "C" {volatile uint16_t native_audio_tfa_ext[TFA9874_AMPS][40];}
+// NativeIOA2Audio state snapshot for BootLog [audio-ioa2]:
+// [0] published, [1] speaker_running, [2] speaker_starts, [3] control_sets,
+// [4] speaker_volume, [5] output_epoch, [6] STATUS0.AMPS mask, [7] MANSCONF rewrite mask.
+extern "C" {volatile uint32_t native_audio_ioa2[8];}
 static NativeIOA2SharedState gIoa2;
 // The microphone path (sheng-audio bit 2, after the speaker graphs): [0] stage (positive progress, negative the step that failed), [1] last PRM
 // status, [2] codec rail (bit 0 found, bit 1 voted), [3] TX SoundWire master version, [4] its link status, [5] device status register
@@ -429,19 +435,44 @@ bool setupAmps() {
 
 void readAmpStatus() {
     int32_t locked = 0;
+    uint32_t ampsReady = 0;
+    uint32_t r01Fixed = 0;
     for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
         if (!(native_audio_stats[6] & (1 << amp))) continue;
         const uint8_t address = tfa9874_amp_address(amp);
         uint16_t status = 0;
         if (!tfaReadReg(address, TFA9874_REG_STATUS0, &status)) continue;
+        if (!(status & TFA9874_STATUS_AMPS)) {
+            uint16_t r01 = 0;
+            if (tfaReadReg(address, 0x01, &r01) && !(r01 & 0x0004u)) {
+                if (tfaWriteReg(address, 0x01, static_cast<uint16_t>(r01 | 0x0004u))) {
+                    r01Fixed |= 1u << amp;
+                    IOSleep(25);
+                    tfaReadReg(address, TFA9874_REG_STATUS0, &status);
+                }
+            }
+        }
         native_audio_amps[amp][2] = status;
-        native_audio_amps[amp][3] = 0;
+        native_audio_amps[amp][3] = (status & TFA9874_STATUS_AMPS) ? 1u : 0u;
         if (status & TFA9874_STATUS_CLKS) locked |= 1 << amp;
+        if (status & TFA9874_STATUS_AMPS) ampsReady |= 1u << amp;
         for (unsigned r = 0; r < 22; ++r) {
             uint16_t val = 0;
             if (tfaReadReg(address, static_cast<uint8_t>(r), &val)) {
                 native_audio_tfa_regs[amp][r] = val;
             }
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            uint16_t val = 0;
+            if (tfaReadReg(address, static_cast<uint8_t>(0x20 + i), &val)) native_audio_tfa_ext[amp][i] = val;
+        }
+        for (unsigned i = 0; i < 9; ++i) {
+            uint16_t val = 0;
+            if (tfaReadReg(address, static_cast<uint8_t>(0x50 + i), &val)) native_audio_tfa_ext[amp][8 + i] = val;
+        }
+        for (unsigned i = 0; i < 23; ++i) {
+            uint16_t val = 0;
+            if (tfaReadReg(address, static_cast<uint8_t>(0x60 + i), &val)) native_audio_tfa_ext[amp][17 + i] = val;
         }
         IOLog("[tfa%x] 00:%04x 01:%04x 02:%04x 04:%04x 0f:%04x 10:%04x 11:%04x 12:%04x 13:%04x 14:%04x 15:%04x\n",
               address, native_audio_tfa_regs[amp][0x00], native_audio_tfa_regs[amp][0x01],
@@ -452,7 +483,9 @@ void readAmpStatus() {
               native_audio_tfa_regs[amp][0x15]);
     }
     native_audio_stats[7] = locked;
-    native_audio_stats[8] = 0;
+    native_audio_stats[8] = static_cast<int32_t>(static_cast<uint32_t>(native_audio_stats[6]) & ~ampsReady);
+    native_audio_ioa2[6] = ampsReady;
+    native_audio_ioa2[7] = r01Fixed;
 }
 
 void powerDownAmps() {
@@ -651,6 +684,18 @@ void powerUpAmps() {
         size_t n = 0;
         const Tfa9874Op *ops = tfa9874_power_up_ops(amp, &n);
         runTfaOps(amp, ops, n);
+        const uint8_t address = tfa9874_amp_address(amp);
+        uint16_t status = 0;
+        for (unsigned tries = 0; tries < 5; ++tries) {
+            if (tfaReadReg(address, TFA9874_REG_STATUS0, &status) && (status & TFA9874_STATUS_CLKS)) break;
+            IOSleep(5);
+        }
+        uint16_t r01 = 0;
+        if (tfaReadReg(address, 0x01, &r01) && !(r01 & 0x0004u)) {
+            tfaWriteReg(address, 0x01, static_cast<uint16_t>(r01 | 0x0004u));
+            native_audio_ioa2[7] = native_audio_ioa2[7] | (1u << amp);
+            IOSleep(25);
+        }
     }
 }
 
@@ -779,6 +824,12 @@ void serve(uint32_t ms) {
             if ((want & ShengAudioInputRunning) && !gAudio.capturing) startInput();
             if (!(want & ShengAudioInputRunning) && gAudio.capturing) stopInput();
             if (__atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE)) native_ioa2_audio_tick();
+            native_audio_ioa2[0] = __atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE);
+            native_audio_ioa2[1] = __atomic_load_n(&gIoa2.speaker_running, __ATOMIC_ACQUIRE);
+            native_audio_ioa2[2] = __atomic_load_n(&gIoa2.speaker_starts, __ATOMIC_RELAXED);
+            native_audio_ioa2[3] = __atomic_load_n(&gIoa2.control_sets, __ATOMIC_RELAXED);
+            native_audio_ioa2[4] = __atomic_load_n(&gIoa2.speaker_volume, __ATOMIC_RELAXED);
+            native_audio_ioa2[5] = __atomic_load_n(&gIoa2.output_epoch, __ATOMIC_ACQUIRE);
         }
         ArAnswer a;
         if (nextAnswer(a, gAudio.running || gAudio.capturing ? 100 : 1000)) handle(a);

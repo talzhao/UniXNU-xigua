@@ -111,7 +111,7 @@ panic_screen = true
 # (sheng-gpu-addon=1), the pack's fuel gauge (sheng-battery=2: bq28z610 on QUP2 SE0, read only) and scale 3 (421x927 points, the
 # physical size of an iPhone at 3x on this 452 ppi panel). The payload menu (.github/workflows/package.yml) also offers the same boot
 # at scale 2 and the first test's CPU display path, for comparison and as a fallback.
-# Not ported to this board yet: sheng-audio, sheng-bluetooth, sheng-usb.
+# Not ported to this board yet: sheng-bluetooth, sheng-usb.
 kernel_args = [
   "-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
   "native-source-storage=1", "native-ufs-root=1",

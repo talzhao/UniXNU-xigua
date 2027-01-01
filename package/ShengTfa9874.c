@@ -40,29 +40,40 @@
     TFA_BF(0x68,  2,  0, 0x03),                                                        \
     TFA_BF(0x68,  4,  3, 0x01),                                                        \
     TFA_BF(0x68,  6,  5, 0x02),                                                        \
-    /* Protection, boost & power */                                                    \
+    /* Protection, boost & power (full match to /odm/firmware/tfa98xx.cnt) */           \
     TFA_BF(0x52, 12,  5, 0xbe),                                                        \
+    TFA_BF(0x87,  9,  9, 0x00),                                                        \
+    TFA_BF(0x65,  5,  0, 0x01),                                                        \
     TFA_BF(0x53,  5,  5, 0x01),                                                        \
     TFA_BF(0x64, 15, 14, 0x00),                                                        \
-    TFA_BF(0x65,  5,  0, 0x01),                                                        \
+    TFA_BF(0x56,  9,  9, 0x00),                                                        \
     TFA_BF(0x6f,  2,  0, 0x05),                                                        \
     TFA_BF(0x6f,  9,  7, 0x01),                                                        \
-    TFA_BF(0x6f,  5,  5, 0x01),                                                        \
     TFA_BF(0x70,  8,  7, 0x03),                                                        \
-    TFA_BF(0x70,  6,  3, (g70)),                                                       \
     TFA_BF(0x74,  3,  3, 0x01),                                                        \
     TFA_BF(0x74, 13,  9, 0x08),                                                        \
-    TFA_BF(0x74,  8,  4, 0x0a),                                                        \
     TFA_BF(0x75, 15, 15, 0x01),                                                        \
+    TFA_BF(0x74, 15, 15, 0x00),                                                        \
+    TFA_BF(0x80,  1,  0, 0x00),                                                        \
+    TFA_BF(0x83,  5,  0, 0x19),                                                        \
+    TFA_BF(0x83, 10,  6, 0x1e),                                                        \
+    TFA_BF(0x84,  8,  5, 0x04),                                                        \
+    TFA_BF(0x51,  5,  5, 0x00),                                                        \
+    TFA_BF(0x58,  8,  4, 0x01),                                                        \
+    TFA_BF(0x6f,  5,  5, 0x01),                                                        \
+    TFA_BF(0x85,  1,  1, 0x01),                                                        \
+    TFA_BF(0x85,  3,  3, 0x00),                                                        \
+    TFA_BF(0x85,  4,  4, 0x00),                                                        \
+    TFA_BF(0x88,  1,  0, 0x02),                                                        \
+    TFA_BF(0x84,  4,  4, 0x00),                                                        \
+    TFA_BF(0xc4, 13, 13, 0x00),                                                        \
+    TFA_BF(0xb0,  5,  5, 0x00),                                                        \
+    TFA_BF(0x70,  6,  3, (g70)),                                                       \
+    TFA_BF(0x74,  8,  4, 0x0a),                                                        \
     TFA_BF(0x75,  7,  3, 0x05),                                                        \
     TFA_BF(0x75, 12,  8, 0x10),                                                        \
     TFA_BF(0x76,  8,  3, 0x1e),                                                        \
     TFA_BF(0x76, 14,  9, (g76)),                                                       \
-    TFA_BF(0x83,  5,  0, 0x19),                                                        \
-    TFA_BF(0x83, 10,  6, 0x1e),                                                        \
-    TFA_BF(0x84,  8,  5, 0x04),                                                        \
-    TFA_BF(0x85,  1,  1, 0x01),                                                        \
-    TFA_BF(0x88,  1,  0, 0x02),                                                        \
     /* speaker / speakerR profile */                                                   \
     TFA_BF(0x64, 15, 14, 0x00),                                                        \
     TFA_BF(0x23,  1,  1, 0x01),                                                        \
@@ -81,9 +92,10 @@ static const Tfa9874Op kInitRight[] = {
 
 static const Tfa9874Op kPowerUp[] = {
     TFA_BF(0x00, 0, 0, 0x0), /* Clear PWDN */
+    TFA_US(10000),           /* Wait for TDM/PLL clocks to settle */
     TFA_BF(0x00, 4, 4, 0x1), /* Set AMPE */
     TFA_BF(0x01, 2, 2, 0x1), /* Set MANSCONF */
-    TFA_US(5000),
+    TFA_US(25000),           /* Wait for STATUS0.AMPS (bit 14) */
 };
 
 static const Tfa9874Op kPowerDown[] = {

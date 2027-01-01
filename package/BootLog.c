@@ -187,6 +187,8 @@ extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
 extern volatile uint16_t native_audio_tfa_regs[2][22] __attribute__((weak_import));
+extern volatile uint16_t native_audio_tfa_ext[2][40] __attribute__((weak_import));
+extern volatile uint32_t native_audio_ioa2[8] __attribute__((weak_import));
 extern volatile int32_t native_adsp_audio[8] __attribute__((weak_import));
 extern volatile int32_t native_mic_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_audio_service[8] __attribute__((weak_import));
@@ -1546,7 +1548,35 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                  native_audio_tfa_regs[amp][18], native_audio_tfa_regs[amp][19], native_audio_tfa_regs[amp][20],
                  native_audio_tfa_regs[amp][21]);
         at = put(out, at, cap, trow, sizeof trow);
+        if (&native_audio_tfa_ext) {
+          snprintf(trow, sizeof trow, "[tfa%x-x] 20:%x %x %x %x %x %x %x %x 50:%x %x %x %x %x %x %x %x %x",
+                   native_audio_amps[amp][0],
+                   native_audio_tfa_ext[amp][0], native_audio_tfa_ext[amp][1], native_audio_tfa_ext[amp][2],
+                   native_audio_tfa_ext[amp][3], native_audio_tfa_ext[amp][4], native_audio_tfa_ext[amp][5],
+                   native_audio_tfa_ext[amp][6], native_audio_tfa_ext[amp][7],
+                   native_audio_tfa_ext[amp][8], native_audio_tfa_ext[amp][9], native_audio_tfa_ext[amp][10],
+                   native_audio_tfa_ext[amp][11], native_audio_tfa_ext[amp][12], native_audio_tfa_ext[amp][13],
+                   native_audio_tfa_ext[amp][14], native_audio_tfa_ext[amp][15], native_audio_tfa_ext[amp][16]);
+          at = put(out, at, cap, trow, sizeof trow);
+          snprintf(trow, sizeof trow, "[tfa%x-d] 60:%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
+                   native_audio_amps[amp][0],
+                   native_audio_tfa_ext[amp][17], native_audio_tfa_ext[amp][18], native_audio_tfa_ext[amp][19],
+                   native_audio_tfa_ext[amp][20], native_audio_tfa_ext[amp][21], native_audio_tfa_ext[amp][22],
+                   native_audio_tfa_ext[amp][23], native_audio_tfa_ext[amp][24], native_audio_tfa_ext[amp][25],
+                   native_audio_tfa_ext[amp][26], native_audio_tfa_ext[amp][27], native_audio_tfa_ext[amp][28],
+                   native_audio_tfa_ext[amp][29], native_audio_tfa_ext[amp][30], native_audio_tfa_ext[amp][31],
+                   native_audio_tfa_ext[amp][32], native_audio_tfa_ext[amp][33], native_audio_tfa_ext[amp][34],
+                   native_audio_tfa_ext[amp][35], native_audio_tfa_ext[amp][36], native_audio_tfa_ext[amp][37],
+                   native_audio_tfa_ext[amp][38], native_audio_tfa_ext[amp][39]);
+          at = put(out, at, cap, trow, sizeof trow);
+        }
       }
+    }
+    if (&native_audio_ioa2) {
+      snprintf(row, sizeof row, "[audio-ioa2] pub=%u run=%u starts=%u ctrl=%u vol=%u epoch=%u amps14=%x r01fix=%x",
+               native_audio_ioa2[0], native_audio_ioa2[1], native_audio_ioa2[2], native_audio_ioa2[3],
+               native_audio_ioa2[4], native_audio_ioa2[5], native_audio_ioa2[6], native_audio_ioa2[7]);
+      at = put(out, at, cap, row, sizeof row);
     }
     // The audio channel's GLINK sends (AdspProbe.cpp noteChannel): sent, deferred, refused, queued, intent asked, remote intents, the
     // largest remote intent, the last deferred length.
