@@ -285,7 +285,21 @@ void powerOffHardware(void *)
 void powerOffController(void *) {sm8550_video_cc_controller_off(&v.ccIo, &v.cc);}
 
 static constexpr char kVideoObject[] = "Video";
-int fileRead(void *, uint64_t offset, void *to, size_t length) {return (!native_ufs_object_read || native_ufs_object_read(kVideoObject, offset, to, length, nullptr)) ? -EIO : 0;}
+int fileRead(void *, uint64_t offset, void *to, size_t length)
+{
+    if (!native_ufs_object_read) return -ENODEV;
+    if (!length) return 0;
+    const uint64_t base = offset & ~4095ULL;
+    const size_t lead = static_cast<size_t>(offset - base);
+    if (!lead) return native_ufs_object_read(kVideoObject, base, to, length, nullptr) ? -EIO : 0;
+    const size_t span = lead + length;
+    uint8_t *tmp = static_cast<uint8_t *>(IOMallocData(span));
+    if (!tmp) return -ENOMEM;
+    int rc = native_ufs_object_read(kVideoObject, base, tmp, span, nullptr) ? -EIO : 0;
+    if (!rc) memcpy(to, tmp + lead, length);
+    IOFreeData(tmp, span);
+    return rc;
+}
 // iris_load_fw_to_memory (qcom_mdt_load: metadata, memory setup, segments) and iris_fw_load (authentication, content protection)
 int loadFirmwareImage()
 {
