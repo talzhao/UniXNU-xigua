@@ -158,9 +158,9 @@ extern volatile uint32_t native_wifi_ev[48] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_ldo[24] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_mhi[16] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_mhi_ms[8] __attribute__((weak_import));
-extern char native_wifi_text[512][112] __attribute__((weak_import));
+extern char (*native_wifi_text)[112] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_text_n __attribute__((weak_import));
-extern char native_wifi_note[128][112] __attribute__((weak_import));
+extern char (*native_wifi_note)[112] __attribute__((weak_import));
 extern volatile uint32_t native_wifi_note_n __attribute__((weak_import));
 extern int native_ufs_extra_fault(uint32_t *) __attribute__((weak_import));
 extern struct {uint32_t stage, scans, frames, beacons, bss_seen; int last_err;} nw_wifi_stats __attribute__((weak_import));
@@ -1258,7 +1258,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
           at = put(out, at, cap, row, sizeof row);
         }
       }
-      if (&native_wifi_text && native_wifi_text_n) {
+      if (&native_wifi_text && native_wifi_text && native_wifi_text_n) {
         if (&nw_wifi_stats) {
           snprintf(row, sizeof row, "[wifi-nw] stage=%u scans=%u frames=%u beacons=%u networks=%u err=%d lines=%u", nw_wifi_stats.stage, nw_wifi_stats.scans, nw_wifi_stats.frames,
                    nw_wifi_stats.beacons, nw_wifi_stats.bss_seen, nw_wifi_stats.last_err, native_wifi_text_n);
@@ -1286,7 +1286,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
         }
         shown = i;
         // the notices among them, which the debug lines cannot push out of their own ring: at most 40 new ones per slot
-        if (&native_wifi_note) {
+        if (&native_wifi_note && native_wifi_note) {
           static uint32_t noted;
           const uint32_t m = native_wifi_note_n;
           uint32_t j = noted;
@@ -1303,15 +1303,19 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                native_wifi_pmic[21], native_wifi_pmic[20]);
       at = put(out, at, cap, row, sizeof row);
       // every candidate regulator peripheral that exists, before and after the votes; v is the 0x41 0x40 pair
-      const unsigned nb = native_wifi_pmic[2] & 0xffff, na = native_wifi_pmic[2] >> 16;
-      for (unsigned i = 0; i < nb && i < 112; ++i) {
-        const uint32_t k0 = native_wifi_pmic[24 + 2 * i], v0 = native_wifi_pmic[25 + 2 * i];
-        uint32_t v1 = v0;
-        if (i < na && native_wifi_pmic[248 + 2 * i] == k0) v1 = native_wifi_pmic[249 + 2 * i];
-        char line[120];
-        snprintf(line, sizeof line, "[wifi-reg] ppid=%03x type=%x/%x before st=%02x en=%02x v=%02x%02x after st=%02x en=%02x", k0 >> 16, k0 >> 8 & 0xff, k0 & 0xff,
-                 v0 >> 24, v0 >> 16 & 0xff, v0 & 0xff, v0 >> 8 & 0xff, v1 >> 24, v1 >> 16 & 0xff);
-        at = put(out, at, cap, line, sizeof line);
+      static int regShown;
+      if (!regShown) {
+        regShown = 1;
+        const unsigned nb = native_wifi_pmic[2] & 0xffff, na = native_wifi_pmic[2] >> 16;
+        for (unsigned i = 0; i < nb && i < 112; ++i) {
+          const uint32_t k0 = native_wifi_pmic[24 + 2 * i], v0 = native_wifi_pmic[25 + 2 * i];
+          uint32_t v1 = v0;
+          if (i < na && native_wifi_pmic[248 + 2 * i] == k0) v1 = native_wifi_pmic[249 + 2 * i];
+          char line[120];
+          snprintf(line, sizeof line, "[wifi-reg] ppid=%03x type=%x/%x before st=%02x en=%02x v=%02x%02x after st=%02x en=%02x", k0 >> 16, k0 >> 8 & 0xff, k0 & 0xff,
+                   v0 >> 24, v0 >> 16 & 0xff, v0 & 0xff, v0 >> 8 & 0xff, v1 >> 24, v1 >> 16 & 0xff);
+          at = put(out, at, cap, line, sizeof line);
+        }
       }
     }
   }
