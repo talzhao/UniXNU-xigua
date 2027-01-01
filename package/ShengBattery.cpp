@@ -247,10 +247,10 @@ class ShengBattery : public IOPMPowerSource {
         }
         native_battery_stats[1] = s.percent; native_battery_stats[2] = s.voltage_mv; native_battery_stats[3] = s.current_ma;
         native_battery_stats[4] = s.temperature;
-        native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | (dsp ? bm.enabled : 0) << 4;
-        native_battery_stats[10] = dsp && (bm.valid >> BmUsbType) & 1 ? bm.value[BmUsbType] : -1;
+        native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | (wasUp && bm.enabled ? 1 : 0) << 4;
+        native_battery_stats[10] = (wasUp && ((bm.valid >> BmUsbType) & 1)) ? bm.value[BmUsbType] : -1;
         native_battery_stats[11] = s.full_mah; native_battery_stats[12] = s.design_mah; native_battery_stats[13] = s.cycles;
-        if (dsp) recordRaw();
+        if (dsp && !gaugeHasCharge) recordRaw();
         if (!published && !s.charge_known) return;  // no charge reading yet: 0 % would read as an empty battery
         if (!published) {
             // The properties are in place before anyone finds the service.
@@ -305,7 +305,8 @@ class ShengBattery : public IOPMPowerSource {
             if (!length) break;
             if (qcom_ucsi_receive && length >= 4 && (data[0] | data[1] << 8 | data[2] << 16 | (uint32_t)data[3] << 24) == 32779u) {
                 self->ucsiSend(qcom_ucsi_receive(data, length, self->ucsiOut));
-                // Immediately refresh battmgr & power source UI on USB Type-C / VBUS change.
+                // Push immediate status update to IOPMPowerSource before waiting for battmgr round-trip.
+                self->publish();
                 sheng_battmgr_refresh(&self->bm, false);
                 self->pump();
                 self->refresh->setTimeoutMS(kRefreshMs);
