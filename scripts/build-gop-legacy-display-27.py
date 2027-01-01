@@ -722,7 +722,7 @@ if (IRIS / 'include/QcomIrisDevice.h').exists() and (IRIS / 'kernel/VtParavirt.c
     vp_src = KITS / 'VideoProbe.cpp' if (KITS / 'VideoProbe.cpp').exists() else pkg_dir / 'VideoProbe.cpp'
     vt_src = KITS / 'VideoToolboxProbe.cpp' if (KITS / 'VideoToolboxProbe.cpp').exists() else pkg_dir / 'VideoToolboxProbe.cpp'
     for src in (vp_src, vt_src, IRIS / 'kernel/IrisMedia.cpp', IRIS / 'kernel/VtHost.cpp', IRIS / 'kernel/VtParavirt.cpp'):
-        compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags + ('-Os',))
+        compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags + ('-Oz',))
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp',
          IRIS_OUT / 'VtParavirt.o', IRIS_OUT / 'VtParavirt.late.o'])
     input_objects += [IRIS_OUT / 'VideoProbe.o', IRIS_OUT / 'VideoToolboxProbe.o', IRIS_OUT / 'IrisMedia.o', IRIS_OUT / 'VtHost.o',
