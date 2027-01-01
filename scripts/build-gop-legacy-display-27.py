@@ -53,7 +53,14 @@ D, R = abi['display'], abi['request']
 
 
 def run(cmd, **kw):
-    return subprocess.check_output([str(x) for x in cmd], timeout=300, **kw)
+    proc = subprocess.run([str(x) for x in cmd], timeout=300, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    if proc.returncode:
+        if proc.stderr:
+            text = proc.stderr.decode('utf-8', 'replace') if isinstance(proc.stderr, bytes) else proc.stderr
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        raise subprocess.CalledProcessError(proc.returncode, proc.args, proc.stdout, proc.stderr)
+    return proc.stdout
 
 
 def require(v, why):

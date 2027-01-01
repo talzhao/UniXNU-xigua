@@ -9,6 +9,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOLocks.h>
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
@@ -19,11 +20,6 @@ extern "C" {
 #include "QcomMdt.h"
 #include "QcomRpmh.h"
 #include "QcomScm.h"
-#include <IOKit/IOLocks.h>
-static IOLock *gVideoScmLock = nullptr;
-static void sheng_scm_lock(void) { if (!gVideoScmLock) gVideoScmLock = IOLockAlloc(); if (gVideoScmLock) IOLockLock(gVideoScmLock); }
-static void sheng_scm_unlock(void) { if (gVideoScmLock) IOLockUnlock(gVideoScmLock); }
-static inline int sheng_scm_yielding(uint64_t function) { return !(function & 0x80000000u); }
 #include "Sm8550AppsSmmu.h"
 #include "Sm8550VideoCc.h"
 #include "ArmSmmu4KLive.h"
@@ -50,6 +46,9 @@ volatile uint32_t native_video_fw_errors;
 }
 
 namespace {
+IOLock *gVideoScmLock = nullptr;
+void sheng_scm_lock(void) { if (!gVideoScmLock) gVideoScmLock = IOLockAlloc(); if (gVideoScmLock) IOLockLock(gVideoScmLock); }
+void sheng_scm_unlock(void) { if (gVideoScmLock) IOLockUnlock(gVideoScmLock); }
 constexpr uint64_t kVpu = QCOM_IRIS_BASE, kRsc = 0x17a20000, kCmdDb = 0x81c60000, kCarveout = 0x9bb00000;
 constexpr uint64_t kCarveoutSize = 0x700000, kCmdDbSize = 0x20000;
 constexpr uint32_t kIntid = 32 + QCOM_IRIS_SPI, kMvs0Hz = 1332000000u, kRscTcs = 0xd00;
@@ -57,7 +56,6 @@ constexpr unsigned kOwnedTcs = 2;                 // shared with USB and the mic
 constexpr uint32_t kLevelNominal = 256;           // RPMH_REGULATOR_LEVEL_NOM
 constexpr uint16_t kSids[2] = {0x1940, 0x1947};
 constexpr unsigned kPollBudget = 1000;
-const char kFirmware[] = "/private/var/ngpu/firmware/qcom/sm8550/sheng/vpu30_4v.mbn";
 
 enum Stage {StMapped = 1, StDomain, StQueues, StInterrupt, StThreads, StReady};
 
