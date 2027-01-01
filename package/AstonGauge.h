@@ -27,7 +27,7 @@ extern "C" {
 
 #define AGAUGE_ADDRESS 0x55u
 #define AGAUGE_CELLS 2
-#define AGAUGE_DESIGN_MAH 5500        /* PJE110 rated capacity of both cells (2 x 2750 mAh) */
+#define AGAUGE_DESIGN_MAH 5000        /* PJA110 rated capacity (5000 mAh) */
 #define AGAUGE_STATUS_FC (1u << 5)    /* BatteryStatus(): fully charged */
 #define AGAUGE_STATUS_DSG (1u << 6)   /* BatteryStatus(): discharge or relax mode (0: charge mode) */
 #define AGAUGE_TRIES 3u
