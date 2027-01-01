@@ -70,7 +70,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('image', type=Path)
     parser.add_argument('--timeout', type=int, default=10)
-    parser.add_argument('--default', default='slot-b', choices=('slot-b', 'xnu'))
+    parser.add_argument('--default', default='slot-b')
     parser.add_argument('--variant', action='append', default=[], metavar="'ID|TITLE|EDITS'")
     args = parser.parse_args()
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1', TZ='UTC')
