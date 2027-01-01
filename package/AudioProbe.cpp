@@ -28,7 +28,7 @@ extern "C" {
 #include "ShengAdsp.h"
 #include "ShengGpr.h"
 #include "ShengAudioReach.h"
-#include "ShengCs35l43.h"
+#include "ShengTfa9874.h"
 #include "GeniI2c.h"
 #include "TouchBoard.h"
 #include "SmmuBypass.h"
@@ -53,8 +53,8 @@ extern "C" int sheng_adsp_send(ShengAdspChannel *, const void *, uint32_t) __att
 // [14] output starts | stops << 16, [15] ms from start to serving
 extern "C" {volatile int32_t native_audio_stats[16];}
 extern "C" {volatile int32_t native_audio_passed;}   // buffer answers command() passed on to handle()
-// Per amplifier: device id, revision, EINT1, EINT2 while playing.
-extern "C" {volatile uint32_t native_audio_amps[CS35_AMPS][4];}
+// Per amplifier: I2C address, init STATUS0, playing STATUS0, reserved.
+extern "C" {volatile uint32_t native_audio_amps[TFA9874_AMPS][4];}
 // The microphone path (sheng-audio bit 2, after the speaker graphs): [0] stage (positive progress, negative the step that failed), [1] last PRM
 // status, [2] codec rail (bit 0 found, bit 1 voted), [3] TX SoundWire master version, [4] its link status, [5] device status register
 // (2 bits per device number), [6] device 1 id bytes 5..4 | 3..0 low word, [7] high word, [8] the codec's efuse register, [9] its chip
@@ -79,14 +79,14 @@ constexpr uint32_t kInFlight = 4, kLeadFrames = 30 * kPeriodFrames, kKeepMs = 50
 constexpr uint32_t kCapBytes = kPeriodFrames * 2, kCapOffset = 32 * 1024, kCapSlots = 8;
 const uint32_t kMicUp[2] = {AR_SG_MIC, AR_SG_CAPTURE}, kMicDown[2] = {AR_SG_CAPTURE, AR_SG_MIC};
 constexpr uint64_t kGcc = 0x00100000ULL, kTlmm = 0x0f100000ULL, kSmmu = 0x15000000ULL;
-constexpr uint64_t kSe[2] = {0x00a94000ULL, 0x00880000ULL};
+constexpr uint64_t kSe[2] = {0x00a98000ULL, 0x00a98000ULL};
 // GCC (gcc-sm8550.c): vote registers and bits, branch halt registers, the engines' DFS clock sources.
-constexpr uint32_t kVote1 = 0x52008, kVote1Bits = (1u << 18) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 27);
-constexpr uint32_t kVote2 = 0x52010, kVote2Bits = 0x1fu;
-constexpr uint32_t kHalts[] = {0x2327c, 0x23280, 0x23284, 0x23294, 0x1861c, 0x233cc, 0x233d0, 0x233d4, 0x23004, 0x1e004};
-constexpr uint32_t kRcg[2] = {0x18628, 0x1e010};
-// TLMM pins: secondary MI2S (function 1, 8 mA), I2C (function 2, pull-up), amplifier reset.
-constexpr unsigned kI2sPins[] = {121, 122, 123, 124}, kI2cPins[] = {52, 53, 0, 1}, kResetPin = 90;
+constexpr uint32_t kVote1 = 0x52008, kVote1Bits = (1u << 18) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 28);
+constexpr uint32_t kVote2 = 0x52010, kVote2Bits = 0u;
+constexpr uint32_t kHalts[] = {0x2327c, 0x23280, 0x23284, 0x23294, 0x18754};
+constexpr uint32_t kRcg[2] = {0x18760, 0x18760};
+// TLMM pins: secondary MI2S (function 1, 8 mA), QUP1 SE6 I2C (gpio48 SDA func 2, gpio49 SCL func 1, pull-up), dual TFA9874 reset.
+constexpr unsigned kI2sPins[] = {121, 122, 123, 124}, kI2cSdaPin = 48, kI2cSclPin = 49, kResetPins[TFA9874_AMPS] = {50, 173};
 constexpr uint16_t kStreams[] = {0x1001, 0x1081, 0x1061};
 // GENI I2C at 400 kHz from 19.2 MHz (i2c-qcom-geni.c): divider 2, high 5, low 11, cycle 22.
 constexpr uint32_t kSclCounters = 5u << 20 | 11u << 10 | 22u, kClkCfg = 2u << 4 | 1u;
@@ -243,17 +243,17 @@ bool command(uint32_t length, const uint8_t *packet, uint32_t opcode) {
     return false;
 }
 
-// One I2C transfer on bus b, waiting by polling (20 us steps, 20 ms per stage of the timeout ladder).
-bool transfer(unsigned b, uint8_t address, const Cs35Action &act, uint32_t *value) {
-    GeniI2c &g = gAudio.bus[b];
+// One I2C transfer on bus 0 (QUP1 SE6), waiting by polling (20 us steps, 20 ms per stage of the timeout ladder).
+bool tfaTransfer(uint8_t address, const uint8_t *bytes, unsigned length, unsigned readLength, uint16_t *value) {
+    GeniI2c &g = gAudio.bus[0];
     g.address = address;
-    const int started = act.read_length ? geni_i2c_start_read_bytes(&g, act.bytes, act.length, act.read_length)
-                                        : geni_i2c_start_write_bytes(&g, act.bytes, act.length);
+    const int started = readLength ? geni_i2c_start_read_bytes(&g, bytes, length, readLength)
+                                   : geni_i2c_start_write_bytes(&g, bytes, length);
     if (started) return false;
     for (int stageLeft = 3; stageLeft > 0; ) {
         for (unsigned i = 0; i < 1000; ++i) {
             const int r = geni_i2c_poll(&g);
-            if (r == GeniDone) {if (value) *value = cs35_wire_value(g.rx); return true;}
+            if (r == GeniDone) {if (value) *value = tfa9874_wire_to_u16(g.rx); return true;}
             if (r == GeniFailed) {native_audio_stats[13] = native_audio_stats[13] + 1; return false;}
             IODelay(20);
         }
@@ -264,20 +264,34 @@ bool transfer(unsigned b, uint8_t address, const Cs35Action &act, uint32_t *valu
     native_audio_stats[13] = native_audio_stats[13] + 1;
     return false;
 }
-// Runs a program on one amplifier; false on the first failed transfer.
-bool runProgram(unsigned amp, const Cs35Step *steps, unsigned count, Cs35Run &run) {
-    const unsigned b = amp / 3;
-    const uint8_t address = (uint8_t)(0x40 + amp % 3);
-    cs35_run_start(&run, steps, count);
-    for (;;) {
-        Cs35Action act;
-        const int k = cs35_run_next(&run, &act);
-        if (k == Cs35Finished) return true;
-        if (k == Cs35Wait) {IOSleep(act.delay_ms); continue;}
-        uint32_t value = 0;
-        if (!transfer(b, address, act, &value)) return false;
-        cs35_run_result(&run, value);
+bool tfaWriteReg(uint8_t address, uint8_t reg, uint16_t val) {
+    uint8_t tx[3];
+    tfa9874_encode_write(reg, val, tx);
+    return tfaTransfer(address, tx, 3, 0, nullptr);
+}
+bool tfaReadReg(uint8_t address, uint8_t reg, uint16_t *val) {
+    return tfaTransfer(address, &reg, 1, 2, val);
+}
+// Runs a TFA9874 operation sequence on one amplifier; false on the first failed transfer.
+bool runTfaOps(unsigned amp, const Tfa9874Op *ops, size_t count) {
+    const uint8_t address = tfa9874_amp_address(amp);
+    for (size_t i = 0; i < count; ++i) {
+        const Tfa9874Op &op = ops[i];
+        if (op.kind == TFA9874_OP_DELAY) {
+            if (op.value >= 1000u) IOSleep(op.value / 1000u);
+            if (op.value % 1000u) IODelay(op.value % 1000u);
+            continue;
+        }
+        if (op.kind == TFA9874_OP_WRITE) {
+            if (!tfaWriteReg(address, op.reg, op.value)) return false;
+            continue;
+        }
+        uint16_t oldVal = 0;
+        if (!tfaReadReg(address, op.reg, &oldVal)) return false;
+        const uint16_t newVal = static_cast<uint16_t>((oldVal & static_cast<uint16_t>(~op.mask)) | (op.value & op.mask));
+        if (!tfaWriteReg(address, op.reg, newVal)) return false;
     }
+    return true;
 }
 
 // The DSP's audio streams in pass-through (the bypass bank the storage and touch drivers share). Programming a translating context for
@@ -322,14 +336,20 @@ bool setupPins() {
         return gAudio.pins[gAudio.pinCount++].va;
     };
     for (unsigned g : kI2sPins) {uintptr_t p = pin(g); if (!p) return false; wr32(p, 0, 1u << 2 | 3u << 6);}
-    for (unsigned g : kI2cPins) {uintptr_t p = pin(g); if (!p) return false; wr32(p, 0, 2u << 2 | 0u << 6 | 3u);}
-    uintptr_t reset = pin(kResetPin);
-    if (!reset) return false;
-    wr32(reset, 4, 0);                       // output low
-    wr32(reset, 0, 1u << 9);                 // GPIO, output enabled, 2 mA, no pull
+    uintptr_t sda = pin(kI2cSdaPin), scl = pin(kI2cSclPin);
+    if (!sda || !scl) return false;
+    wr32(sda, 0, (2u << 2) | 3u);            // gpio48: qup1_se6_l0 (SDA), pull-up
+    wr32(scl, 0, (1u << 2) | 3u);            // gpio49: qup1_se6_l1 (SCL), pull-up
+    uintptr_t resets[TFA9874_AMPS] = {};
+    for (unsigned i = 0; i < TFA9874_AMPS; ++i) {
+        resets[i] = pin(kResetPins[i]);
+        if (!resets[i]) return false;
+        wr32(resets[i], 4, 1u << 1);         // active-high reset asserted
+        wr32(resets[i], 0, 1u << 9);         // GPIO, output enabled, 2 mA, no pull
+    }
     IOSleep(2);
-    wr32(reset, 4, 1u << 1);                 // release
-    IOSleep(3);
+    for (unsigned i = 0; i < TFA9874_AMPS; ++i) wr32(resets[i], 4, 0);   // release reset
+    IOSleep(5);
     return true;
 }
 
@@ -358,6 +378,7 @@ bool setupClocks() {
 
 // Brings one engine to I2C at 400 kHz if the boot loader left it unconfigured, then hands it to the transfer core.
 bool setupBus(unsigned b) {
+    if (b != 0) return true;
     if (!mapRegion(kSe[b], TB_SE_SIZE, gAudio.se[b])) return false;
     const uintptr_t se = gAudio.se[b].va;
     const uintptr_t rcg = (b == 0 ? gAudio.gcc18.va : gAudio.gcc1e.va) + (kRcg[b] & 0xfff);
@@ -388,14 +409,16 @@ bool setupBus(unsigned b) {
 }
 
 bool setupAmps() {
-    Cs35Step steps[CS35_MAX_STEPS];
-    Cs35Run run;
     int32_t found = 0;
-    for (unsigned amp = 0; amp < CS35_AMPS; ++amp) {
-        const unsigned n = cs35_init_program(steps, cs35_slot(amp));
-        if (!runProgram(amp, steps, n, run)) continue;
-        native_audio_amps[amp][0] = run.reads[0];
-        native_audio_amps[amp][1] = run.reads[1];
+    for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
+        size_t n = 0;
+        const Tfa9874Op *ops = tfa9874_init_ops(amp, &n);
+        if (!runTfaOps(amp, ops, n)) continue;
+        const uint8_t address = tfa9874_amp_address(amp);
+        uint16_t status = 0;
+        tfaReadReg(address, TFA9874_REG_STATUS0, &status);
+        native_audio_amps[amp][0] = address;
+        native_audio_amps[amp][1] = status;
         found |= 1 << amp;
     }
     native_audio_stats[6] = found;
@@ -403,28 +426,25 @@ bool setupAmps() {
 }
 
 void readAmpStatus() {
-    Cs35Step steps[CS35_MAX_STEPS];
-    Cs35Run run;
-    int32_t locked = 0, errors = 0;
-    for (unsigned amp = 0; amp < CS35_AMPS; ++amp) {
+    int32_t locked = 0;
+    for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
         if (!(native_audio_stats[6] & (1 << amp))) continue;
-        const unsigned n = cs35_status_program(steps);
-        if (!runProgram(amp, steps, n, run)) continue;
-        native_audio_amps[amp][2] = run.reads[0];
-        native_audio_amps[amp][3] = run.reads[1];
-        if (run.reads[1] & CS35_EINT2_PLL_LOCK) locked |= 1 << amp;
-        if (run.reads[0] & CS35_EINT1_ERRORS) errors |= 1 << amp;
+        uint16_t status = 0;
+        if (!tfaReadReg(tfa9874_amp_address(amp), TFA9874_REG_STATUS0, &status)) continue;
+        native_audio_amps[amp][2] = status;
+        native_audio_amps[amp][3] = 0;
+        if (status & TFA9874_STATUS_CLKS) locked |= 1 << amp;
     }
     native_audio_stats[7] = locked;
-    native_audio_stats[8] = errors;
+    native_audio_stats[8] = 0;
 }
 
 void powerDownAmps() {
-    Cs35Step steps[CS35_MAX_STEPS];
-    Cs35Run run;
-    for (unsigned amp = 0; amp < CS35_AMPS; ++amp) {
+    for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
         if (!(native_audio_stats[6] & (1 << amp))) continue;
-        runProgram(amp, steps, cs35_power_down_program(steps), run);
+        size_t n = 0;
+        const Tfa9874Op *ops = tfa9874_power_down_ops(amp, &n);
+        runTfaOps(amp, ops, n);
     }
 }
 
@@ -593,10 +613,12 @@ bool graphs(uint32_t opcode) {
 }
 
 void powerUpAmps() {
-    Cs35Step steps[CS35_MAX_STEPS];
-    Cs35Run run;
-    for (unsigned amp = 0; amp < CS35_AMPS; ++amp)
-        if (native_audio_stats[6] & (1 << amp)) runProgram(amp, steps, cs35_power_up_program(steps), run);
+    for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
+        if (!(native_audio_stats[6] & (1 << amp))) continue;
+        size_t n = 0;
+        const Tfa9874Op *ops = tfa9874_power_up_ops(amp, &n);
+        runTfaOps(amp, ops, n);
+    }
 }
 
 void startOutput() {
