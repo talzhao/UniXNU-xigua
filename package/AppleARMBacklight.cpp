@@ -40,6 +40,7 @@ extern "C" {volatile int32_t native_backlight_request[6];}
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 extern "C" int aston_panel_open(void) __attribute__((weak_import));
 extern "C" int aston_panel_level(uint32_t level) __attribute__((weak_import));
+extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 
 namespace {
 constexpr uint64_t kGcc = 0x100000, kSeA = 0xa84000, kSeB = 0x988000;
@@ -108,12 +109,14 @@ class ShengBacklight : public IOService {
     struct Engine {GeniI2c bus; Step step; bool started, usable; uint8_t lsb; int32_t written; uint32_t sending; uint64_t deadline;};
     Engine engine[2] = {};
     IOWorkLoop *loop = nullptr;
-    IOTimerEventSource *fade = nullptr, *tick = nullptr, *attachTimer = nullptr, *request = nullptr;
+    IOTimerEventSource *fade = nullptr, *tick = nullptr, *attachTimer = nullptr, *request = nullptr, *wakeTimer = nullptr;
     IOInterruptEventSource *inbox = nullptr;
     uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0;
+    uint32_t lastLitLevel = kPanelDefaultLevel, sleepFrames = 0;
     uint64_t start = 0, period = 0;
-    bool irqMode = false, published = false;
+    bool irqMode = false, published = false, waitingWake = false;
 
+    static uint32_t shownFrames() {return &native_legacy_swapstat ? native_legacy_swapstat[9] : 0;}
     static uint64_t now() {return mach_absolute_time();}
     static uint64_t after(uint32_t ms) {uint64_t delta = 0; nanoseconds_to_absolutetime((uint64_t)ms * NSEC_PER_MSEC, &delta); return now() + delta;}
 
@@ -256,8 +259,30 @@ class ShengBacklight : public IOService {
         if (next != self->level) {self->setLevel(next); self->level = next;}
         if (next != self->to) sender->setTimeoutMS(kStepMs);
     }
+    static void wakeTick(OSObject *owner, IOTimerEventSource *sender) {
+        ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
+        if (!self || !self->waitingWake) return;
+        if (shownFrames() != self->sleepFrames) {
+            self->waitingWake = false;
+            const uint32_t restore = self->lastLitLevel > 0 ? self->lastLitLevel : kPanelDefaultLevel;
+            self->level = self->from = self->to = self->target = restore;
+            self->setLevel(restore);
+            self->publish(restore);
+            return;
+        }
+        sender->setTimeoutMS(50);
+    }
     // On the work loop: a fade from the level now shown to goal.
     void beginFade(uint32_t goal, uint32_t milliseconds) {
+        if (goal > 0) {
+            lastLitLevel = goal;
+            if (waitingWake) {waitingWake = false; if (wakeTimer) wakeTimer->cancelTimeout();}
+        } else if (gPanel && &native_legacy_swapstat && wakeTimer) {
+            // Only arm wake-restore on a true sleep request (goal == 0), never on manual min non-zero brightness.
+            sleepFrames = shownFrames();
+            waitingWake = true;
+            wakeTimer->setTimeoutMS(50);
+        }
         fade->cancelTimeout();
         from = level;
         to = goal;
@@ -385,7 +410,8 @@ public:
         loop = IOWorkLoop::workLoop();
         fade = IOTimerEventSource::timerEventSource(this, &ShengBacklight::fadeStep);
         request = IOTimerEventSource::timerEventSource(this, &ShengBacklight::requestFired);
-        if (!loop || !fade || !request || loop->addEventSource(fade) || loop->addEventSource(request)) return false;
+        wakeTimer = IOTimerEventSource::timerEventSource(this, &ShengBacklight::wakeTick);
+        if (!loop || !fade || !request || !wakeTimer || loop->addEventSource(fade) || loop->addEventSource(request) || loop->addEventSource(wakeTimer)) return false;
         native_backlight_stats[3] = (int32_t)kPanelDefaultLevel;
         native_backlight_stats[4] = -1;
         native_backlight_stats[0] = 2;
