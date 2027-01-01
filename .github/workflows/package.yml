@@ -201,7 +201,15 @@ jobs:
           echo "iphoneos SDK $(xcrun --sdk iphoneos --show-sdk-version), macosx SDK $(xcrun --sdk macosx --show-sdk-version)"
           df -h "$GITHUB_WORKSPACE"
       - name: driver checkouts
-        run: bash UniXNU-aston/scripts/fetch-aston-drivers.sh UniXNU-aston
+        run: |
+          bash UniXNU-aston/scripts/fetch-aston-drivers.sh UniXNU-aston
+          if [ -d UniXNU-aston/device-patches ]; then
+            for d in UniXNU-aston/device-patches/*/; do
+              c=$(basename "$d"); path=UniXNU-aston/drivers/$c
+              [ -d "$path" ] || { echo "no device driver checkout for $c"; exit 1; }
+              for p in "$d"*.patch; do echo "apply $p in $path"; git -C "$path" apply "$(pwd)/$p"; done
+            done
+          fi
       - name: git sparse mode
         # Ath12kWifi's tools/fetch-sources.py clones with --sparse and adds root-anchored patterns ("/drivers/..."); the runner's
         # git starts sparse checkouts in cone mode, which rejects them. Pattern mode takes them as written.

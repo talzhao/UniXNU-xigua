@@ -1,0 +1,88 @@
+diff --git a/QcomDwc3.cpp b/QcomDwc3.cpp
+index 806fbe3..aa8b87a 100644
+--- a/QcomDwc3.cpp
++++ b/QcomDwc3.cpp
+@@ -351,24 +351,39 @@ unsigned gSmmuBank, gSmmuPages;
+ constexpr uint32_t kCbSctlr = 0x0, kCbTcr2 = 0x10, kCbTtbr0 = 0x20, kCbTtbr1 = 0x28, kCbTcr = 0x30, kCbMair0 = 0x38, kCbMair1 = 0x3c, kCbFsr = 0x58,
+     kCbTlbiAsid = 0x610, kCbTlbSync = 0x7f0, kCbTlbStatus = 0x7f4;
+ bool smmuIdentity() {
+-    if (!mapRegion(gSmmu, kSmmu, 0xd0000)) return false;
++    if (!mapRegion(gSmmu, kSmmu, 0xd0000)) {native_usb_stats[7] = 0xE1; return false;}
+     AppsSmmuLock guard;
+-    if (!guard.ready()) return false;
++    if (!guard.ready()) {native_usb_stats[7] = 0xE2; return false;}
+     const uint32_t idr0 = gSmmu.va[0x20 / 4], idr1 = gSmmu.va[0x24 / 4];
+     unsigned groups = idr0 & 255;
+     if (groups > 128) groups = 128;
+     const unsigned banks = idr1 & 255, pages = 1u << (((idr1 >> 28) & 7) + 1);
+-    if ((idr1 >> 31) || !groups || banks < 2 || banks > 128 || pages > 128 || (pages + banks) * 4096u > 0xd0000u) return false;
++    if ((idr1 >> 31) || !groups || banks < 2 || banks > 128 || pages > 128 || (pages + banks) * 4096u > 0xd0000u) {native_usb_stats[7] = 0xE3; return false;}
+     uint64_t used[2] = {};
+     unsigned slot = 0xffffffffu;
++    unsigned existingSlot = 0xffffffffu;
+     for (unsigned i = 0; i < groups; ++i) {
+         const uint32_t smr = gSmmu.va[(0x800 + 4 * i) / 4];
+         if (!(smr & 0x80000000u)) {if (slot == 0xffffffffu) slot = i; continue;}
+         const uint32_t s2cr = gSmmu.va[(0xc00 + 4 * i) / 4];
+-        if (((smr ^ kSid) & 0xffff & ~((smr >> 16) & 0x7fff)) == 0) {IOLog("qcom-dwc3: stream already mapped %x %x\n", smr, s2cr); return false;}
++        if (((smr ^ kSid) & 0xffff & ~((smr >> 16) & 0x7fff)) == 0) {
++            // Only take over an exact-match ABL/UEFI slot for kSid (mask == 0); never hijack a shared masked SMR.
++            if (((smr >> 16) & 0x7fff) != 0) {
++                IOLog("qcom-dwc3: shared masked stream slot %u (%x %x), using free slot\n", i, smr, s2cr);
++            } else if (existingSlot == 0xffffffffu) {
++                existingSlot = i;
++                IOLog("qcom-dwc3: taking over exact stream slot %u (%x %x)\n", i, smr, s2cr);
++            } else {
++                IOLog("qcom-dwc3: duplicate stream slot %u (%x %x)\n", i, smr, s2cr);
++                native_usb_stats[7] = 0xE4 | (i << 8);
++                return false;
++            }
++            continue;
++        }
+         if (((s2cr >> 16) & 3) == 0) used[(s2cr & 127) / 64] |= 1ull << ((s2cr & 127) % 64);
+     }
+-    if (slot == 0xffffffffu) return false;
++    if (existingSlot != 0xffffffffu) slot = existingSlot;
++    if (slot == 0xffffffffu) {native_usb_stats[7] = 0xE5; return false;}
+     // The last bank is the shared bypass bank. Take the highest bank no stream uses and no firmware left enabled.
+     unsigned bank = 0xffffffffu;
+     for (unsigned b = banks - 1; b-- > 0;) {
+@@ -377,9 +392,9 @@ bool smmuIdentity() {
+         bank = b;
+         break;
+     }
+-    if (bank == 0xffffffffu) return false;
++    if (bank == 0xffffffffu) {native_usb_stats[7] = 0xE6; return false;}
+     gSmmuTable = IOBufferMemoryDescriptor::withOptions((IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, 4096, 4096);
+-    if (!gSmmuTable || gSmmuTable->prepare() != kIOReturnSuccess) return false;
++    if (!gSmmuTable || gSmmuTable->prepare() != kIOReturnSuccess) {native_usb_stats[7] = 0xE7; return false;}
+     uint64_t *table = static_cast<uint64_t *>(gSmmuTable->getBytesNoCopy());
+     bzero(table, 4096);
+     // T0SZ 28: 64 GiB, the walk starts at level 1. Blocks: AF, inner shareable, AP unprivileged read/write, attribute 0. Below 2 GiB
+@@ -404,15 +419,25 @@ bool smmuIdentity() {
+     cb[kCbFsr / 4] = cb[kCbFsr / 4];
+     cb[kCbSctlr / 4] = 1u | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 12;             // M, TRE, AFE, CFRE, ASIDPNE
+     barrier();
++    if (existingSlot != 0xffffffffu) {
++        // ARM SMMUv2 takeover sequence: disable SMR -> dsb -> update S2CR -> TLBI/sync -> enable SMR.
++        gSmmu.va[(0x800 + 4 * slot) / 4] = 0;
++        barrier();
++    }
+     gSmmu.va[(0xc00 + 4 * slot) / 4] = bank;                                    // S2CR translate to the bank, then the match
+     barrier();
++    cb[kCbTlbiAsid / 4] = 0;
++    cb[kCbTlbSync / 4] = 0;
++    barrier();
++    for (unsigned i = 0; i < 1000 && (cb[kCbTlbStatus / 4] & 1u); ++i) IODelay(10);
++    barrier();
+     gSmmu.va[(0x800 + 4 * slot) / 4] = 0x80000000u | kSid;
+     barrier();
+     native_usb_stats[7] = slot | bank << 16;
+     gSmmuBank = bank; gSmmuPages = pages;
+     const bool ok = (cb[kCbSctlr / 4] & 1u) && (gSmmu.va[(0xc00 + 4 * slot) / 4] & 255) == bank &&
+                     gSmmu.va[(0x800 + 4 * slot) / 4] == (0x80000000u | kSid);
+-    if (!ok) IOLog("qcom-dwc3: SMMU context readback %x %x %x\n", cb[kCbSctlr / 4], gSmmu.va[(0xc00 + 4 * slot) / 4], gSmmu.va[(0x800 + 4 * slot) / 4]);
++    if (!ok) {native_usb_stats[7] = 0xE8 | (slot << 8) | (bank << 16); IOLog("qcom-dwc3: SMMU context readback %x %x %x\n", cb[kCbSctlr / 4], gSmmu.va[(0xc00 + 4 * slot) / 4], gSmmu.va[(0x800 + 4 * slot) / 4]);}
+     return ok;
+ }
+ }  // namespace
