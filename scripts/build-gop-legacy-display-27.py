@@ -313,7 +313,7 @@ def compile_cpp(src, dst, extra=()):
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
-    cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
+    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
     run(cmd, cwd=r['directory'])
 
@@ -335,7 +335,7 @@ def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json'):
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
-    cmd += ['-Wall', '-Wextra', '-Werror', '-mgeneral-regs-only', '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng')]
+    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-mgeneral-regs-only', '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng')]
     run(cmd, cwd=rc['directory'])
 
 
@@ -716,13 +716,13 @@ if (IRIS / 'include/QcomIrisDevice.h').exists() and (IRIS / 'kernel/VtParavirt.c
     for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):
         compile_c(ROOT / 'kits/Sm8550Platform' / (stem + '.c'), IRIS_OUT / (stem + '.o'))
         input_objects.append(IRIS_OUT / (stem + '.o'))
-    iris_flags = ('-I', str(IRIS / 'include'), '-I', str(IRIS / 'kernel'), '-I', str(IRIS / 'shim'),
+    iris_flags = ('-DQCOM_IRIS_HEAP_TABLES', '-I', str(IRIS / 'include'), '-I', str(IRIS / 'kernel'), '-I', str(IRIS / 'shim'),
                   '-I', str(IRIS / 'deps/linux/drivers/media/platform/qcom/iris'), '-I', str(ROOT / 'kits/Sm8550Platform'), '-I', str(ROOT / 'kits/ArmSmmu4K'))
     pkg_dir = Path(__file__).resolve().parents[1] / 'package'
     vp_src = KITS / 'VideoProbe.cpp' if (KITS / 'VideoProbe.cpp').exists() else pkg_dir / 'VideoProbe.cpp'
     vt_src = KITS / 'VideoToolboxProbe.cpp' if (KITS / 'VideoToolboxProbe.cpp').exists() else pkg_dir / 'VideoToolboxProbe.cpp'
     for src in (vp_src, vt_src, IRIS / 'kernel/IrisMedia.cpp', IRIS / 'kernel/VtHost.cpp', IRIS / 'kernel/VtParavirt.cpp'):
-        compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags + ('-Oz',))
+        compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags)
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp',
          IRIS_OUT / 'VtParavirt.o', IRIS_OUT / 'VtParavirt.late.o'])
     input_objects += [IRIS_OUT / 'VideoProbe.o', IRIS_OUT / 'VideoToolboxProbe.o', IRIS_OUT / 'IrisMedia.o', IRIS_OUT / 'VtHost.o',

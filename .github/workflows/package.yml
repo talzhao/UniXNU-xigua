@@ -359,6 +359,14 @@ jobs:
           else
             echo "logs/prelink.log not found"
           fi
+          for k in "${{ env.WORK }}/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837" \
+                   "${{ env.WORK }}/kernel/kernel.macho"; do
+            if [ -f "$k" ]; then
+              echo "=== segment sizes: $k ==="
+              size -m "$k" | grep -E "Segment (__TEXT_EXEC|__KLD|__DATA)" || true
+              otool -l "$k" | awk '/segname (__TEXT_EXEC|__KLD|__DATA)$/{s=$2} s && /vmsize/{print s, $0; s=""}' || true
+            fi
+          done
       - name: prelink inputs
         if: failure() && !inputs.private_release
         uses: actions/upload-artifact@v4

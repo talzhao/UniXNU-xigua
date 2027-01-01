@@ -17,15 +17,15 @@ unsigned sheng_wcn_power_owners(void) { return 0; }
  * build gives each a zero default of that size: 72 KiB of __DATA, more than the iPhone17,2 collection leaves before Libm's data.
  * BootLog reads the rings only below their counts, the snapshot only after a nonzero first word and the dump only after
  * native_wifi_stats[20], all of which stay zero here, so one element of each is never read past. */
-extern char native_wifi_text[1][112];
+extern char (*native_wifi_text)[112];
 extern volatile uint32_t native_wifi_text_n;
-extern char native_wifi_note[1][112];
+extern char (*native_wifi_note)[112];
 extern volatile uint32_t native_wifi_note_n;
 extern volatile uint32_t native_wifi_pmic[1];
 extern volatile uint32_t native_wifi_dump[1];
-char native_wifi_text[1][112];
+char (*native_wifi_text)[112];
 volatile uint32_t native_wifi_text_n;
-char native_wifi_note[1][112];
+char (*native_wifi_note)[112];
 volatile uint32_t native_wifi_note_n;
 volatile uint32_t native_wifi_pmic[1];
 volatile uint32_t native_wifi_dump[1];
