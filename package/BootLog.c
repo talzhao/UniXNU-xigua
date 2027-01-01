@@ -94,7 +94,7 @@ extern volatile int aston_ifnamer_status __attribute__((weak_import));
 extern uint32_t aston_display_window[6] __attribute__((weak_import));
 extern volatile int32_t aston_display_window_state __attribute__((weak_import));
 extern volatile int32_t aston_panel_stats[12] __attribute__((weak_import));
-extern volatile int32_t aston_panel_120hz[4] __attribute__((weak_import));
+extern volatile int32_t aston_panel_120hz[6] __attribute__((weak_import));
 extern volatile int32_t aston_soc_backup_stats[8] __attribute__((weak_import));
 extern volatile int32_t aston_storage_traits[3] __attribute__((weak_import));
 extern volatile int32_t aston_wifi_object_stats[5] __attribute__((weak_import));
@@ -527,8 +527,9 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     at = put(out, at, cap, row, sizeof row);
     if (&aston_panel_120hz && aston_panel_120hz[3]) {
       char r120[96];
-      snprintf(r120, sizeof r120, "[panel-120hz] sent=%d batches=%d failed=%d",
-               aston_panel_120hz[0], aston_panel_120hz[1], aston_panel_120hz[2]);
+      snprintf(r120, sizeof r120, "[panel-120hz] sent=%d batches=%d failed=%d fail_seq=%d fail_idx=%d",
+               aston_panel_120hz[0], aston_panel_120hz[1], aston_panel_120hz[2],
+               aston_panel_120hz[4], aston_panel_120hz[5]);
       at = put(out, at, cap, r120, sizeof r120);
     }
   }

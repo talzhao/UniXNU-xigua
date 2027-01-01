@@ -27,8 +27,9 @@
 // [6] commands sent, [7] commands that timed out, [8] last command's time (us), [9] last level written, [10] the longest command (us)
 extern "C" {
 volatile int32_t aston_panel_stats[12];
-// [0] packets sent, [1] batches flushed, [2] failed packets/batches, [3] done (1=attempted)
-volatile int32_t aston_panel_120hz[4];
+// [0] packets sent, [1] batches flushed, [2] failed packets/batches, [3] done (1=attempted),
+// [4] fail_seq (0=none, 1=timing, 2=pwm), [5] fail_idx (0-based cmd index in fail_seq, -1=none)
+volatile int32_t aston_panel_120hz[6];
 }
 
 namespace {
@@ -126,70 +127,71 @@ static const uint8_t kAa536PwmLow[] = {
 };
 static_assert(sizeof(kAa536PwmLow) == 49, "AA536 timming-pwm-switch-low-command size");
 
-// Send a DT command sequence honoring byte [3] flags: bit 0x40 (batch) keeps packets together in the TPG FIFO without LAST_PACKET;
-// clearing 0x40, wait_ms > 0, or approaching the 64-word FIFO limit flushes the batch with LAST_PACKET on its final header.
-void sendCmdSequence(const uint8_t *buf, size_t size, int32_t &sent, int32_t &batches, int32_t &failed) {
-    constexpr unsigned kMaxBatchWords = 60;
-    uint32_t batch[64];
-    unsigned batchWords = 0, lastHeaderAt = 0;
-    bool hasHeader = false;
-    auto flush = [&]() {
-        if (!batchWords) return;
-        if (hasHeader) batch[lastHeaderAt] |= 0x80000000u;
-        const int rc = sendPacket(batch, batchWords);
-        ++batches;
-        if (rc) ++failed;
-        batchWords = 0;
-        hasHeader = false;
-    };
+// Send a DT command sequence one packet at a time (no flags & 0x40 multi-packet batching).
+// Strictly sleeps wait_ms after each command and stops immediately on the first failure.
+bool sendCmdSequence(const uint8_t *buf, size_t size, int32_t &sent, int32_t &batches, int32_t &failed, int32_t &failIdx) {
+    uint32_t pkt[20];
     size_t pos = 0;
+    int32_t cmdIdx = 0;
     while (pos + 7 <= size) {
         const uint8_t dtype = buf[pos];
-        const uint8_t flags = buf[pos + 3];
         const uint8_t waitMs = buf[pos + 4];
         const uint16_t dlen = (uint16_t)(((uint16_t)buf[pos + 5] << 8) | buf[pos + 6]);
         pos += 7;
-        if (pos + dlen > size) {++failed; break;}
+        if (pos + dlen > size) {
+            ++failed;
+            failIdx = cmdIdx;
+            return false;
+        }
         const uint8_t *payload = &buf[pos];
         pos += dlen;
-        const unsigned pktWords = (dtype == 0x15) ? 1u : (dtype == 0x39 && dlen <= 60 ? 1u + (dlen + 3u) / 4u : 0u);
-        if (!pktWords) {++failed; continue;}
-        if (batchWords && batchWords + pktWords > kMaxBatchWords) flush();
-        lastHeaderAt = batchWords;
-        hasHeader = true;
+        unsigned pktWords = 0;
         if (dtype == 0x15 && dlen >= 2) {
-            batch[batchWords++] = shortHeader(dtype, payload[0], payload[1], false);
-        } else if (dtype == 0x39) {
-            batch[batchWords++] = longHeader(dlen, false);
+            pkt[pktWords++] = shortHeader(dtype, payload[0], payload[1], true);
+        } else if (dtype == 0x39 && dlen <= 60) {
+            pkt[pktWords++] = longHeader(dlen, true);
             const unsigned payloadWords = (dlen + 3u) / 4u;
-            for (unsigned w = 0; w < payloadWords; ++w) batch[batchWords + w] = 0;
-            for (unsigned i = 0; i < dlen; ++i) batch[batchWords + (i / 4u)] |= (uint32_t)payload[i] << (8u * (i % 4u));
-            batchWords += payloadWords;
+            for (unsigned w = 0; w < payloadWords; ++w) pkt[pktWords + w] = 0;
+            for (unsigned i = 0; i < dlen; ++i) pkt[pktWords + (i / 4u)] |= (uint32_t)payload[i] << (8u * (i % 4u));
+            pktWords += payloadWords;
         } else {
             ++failed;
-            hasHeader = false;
-            continue;
+            failIdx = cmdIdx;
+            return false;
         }
+        const int rc = sendPacket(pkt, pktWords);
         ++sent;
-        if (!(flags & 0x40u) || waitMs || pos == size) flush();
+        ++batches;
+        if (rc) {
+            ++failed;
+            failIdx = cmdIdx;
+            return false;
+        }
         if (waitMs) IOSleep(waitMs);
+        ++cmdIdx;
     }
-    flush();
+    return true;
 }
 }  // namespace
 
 extern "C" int aston_panel_apply_120hz(void) {
     if (!gDsi) return -1;
-    int32_t sent = 0, batches = 0, failed = 0;
+    int32_t sent = 0, batches = 0, failed = 0, failSeq = 0, failIdx = -1;
     IOLockLock(gLock);
-    sendCmdSequence(kAa536Timing120, sizeof(kAa536Timing120), sent, batches, failed);
-    sendCmdSequence(kAa536PwmLow, sizeof(kAa536PwmLow), sent, batches, failed);
+    if (!sendCmdSequence(kAa536Timing120, sizeof(kAa536Timing120), sent, batches, failed, failIdx)) {
+        failSeq = 1;
+    } else if (!sendCmdSequence(kAa536PwmLow, sizeof(kAa536PwmLow), sent, batches, failed, failIdx)) {
+        failSeq = 2;
+    }
     IOLockUnlock(gLock);
     aston_panel_120hz[0] = sent;
     aston_panel_120hz[1] = batches;
     aston_panel_120hz[2] = failed;
     aston_panel_120hz[3] = 1;
-    IOLog("[panel] AA536 120Hz timing+pwm: sent=%d batches=%d failed=%d\n", sent, batches, failed);
+    aston_panel_120hz[4] = failSeq;
+    aston_panel_120hz[5] = failIdx;
+    IOLog("[panel] AA536 120Hz timing+pwm: sent=%d batches=%d failed=%d fail_seq=%d fail_idx=%d\n",
+          sent, batches, failed, failSeq, failIdx);
     return failed ? -1 : 0;
 }
 
