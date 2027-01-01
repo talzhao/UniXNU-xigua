@@ -167,7 +167,7 @@ struct Audio {
     bool running, statusRead, tone;
     uint64_t next, done, first;        // playback periods: next to send, returned so far, the first of this run (all absolute)
     uint64_t stopAsked;                // ms when the plug-in stopped output; the path stays up kKeepMs longer
-    uint32_t inFlight;
+    uint32_t inFlight, lastEpoch;
     // Capture for the plug-in's input stream, once the microphone test passed: periods read from the DSP land in the capture ring at
     // capPos, which advances by the frames each one carries (both directions share one clock); syncCapture moves it when the DSP's clock
     // drifts from the host's.
@@ -623,7 +623,7 @@ bool submit(uint64_t n) {
     const bool ioa2Active = !gAudio.tone && gIoa2.speaker_ring && __atomic_load_n(&gIoa2.speaker_running, __ATOMIC_ACQUIRE);
     if (ioa2Active) {
         const uint32_t scaleQ15 = native_ioa2_volume_q15(__atomic_load_n(&gIoa2.speaker_volume, __ATOMIC_RELAXED));
-        const uint32_t ringAt = (uint32_t)((n * kPeriodFrames) % NATIVE_IOA2_RING_FRAMES);
+        const uint32_t ringAt = (uint32_t)(((n - gAudio.first) * kPeriodFrames) % NATIVE_IOA2_RING_FRAMES);
         int16_t *ring = gIoa2.speaker_ring;
         for (uint32_t i = 0; i < kPeriodFrames; ++i) {
             const uint32_t idx = ((ringAt + i) % NATIVE_IOA2_RING_FRAMES) * kChannels;
@@ -684,31 +684,44 @@ void powerUpAmps() {
         size_t n = 0;
         const Tfa9874Op *ops = tfa9874_power_up_ops(amp, &n);
         runTfaOps(amp, ops, n);
+    }
+}
+
+void enableAmpsAfterClock() {
+    for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
+        if (!(native_audio_stats[6] & (1 << amp))) continue;
         const uint8_t address = tfa9874_amp_address(amp);
         uint16_t status = 0;
-        for (unsigned tries = 0; tries < 5; ++tries) {
+        for (unsigned tries = 0; tries < 10; ++tries) {
             if (tfaReadReg(address, TFA9874_REG_STATUS0, &status) && (status & TFA9874_STATUS_CLKS)) break;
             IOSleep(5);
+        }
+        uint16_t r00 = 0;
+        if (tfaReadReg(address, 0x00, &r00)) {
+            tfaWriteReg(address, 0x00, static_cast<uint16_t>((r00 & ~0x0001u) | 0x0010u));
         }
         uint16_t r01 = 0;
         if (tfaReadReg(address, 0x01, &r01) && !(r01 & 0x0004u)) {
             tfaWriteReg(address, 0x01, static_cast<uint16_t>(r01 | 0x0004u));
             native_audio_ioa2[7] = native_audio_ioa2[7] | (1u << amp);
-            IOSleep(25);
         }
     }
+    IOSleep(25);
+    readAmpStatus();
 }
 
 void startOutput() {
     if (gAudio.running) return;
     powerUpAmps();
     if (!graphs(AR_OP_GRAPH_PREPARE) || !graphs(AR_OP_GRAPH_START)) {powerDownAmps(); return;}
+    enableAmpsAfterClock();
     // The DSP plays the first period at once, so it is the period of the timeline that plays now; the ones queued behind it follow in
     // order. (i533 labelled it kLeadFrames later, so every period was taken before the audio server wrote it: gaps, stutter and pops.)
     ShengAudioControl *c = gAudio.ctl;
     // The plug-in adds each IO context's mix to the ring, so frames left from the last run must not be in it.
     if (!gAudio.tone) memset(gAudio.out, 0, kRingFrames * kChannels * 2);
     gAudio.next = gAudio.done = gAudio.first = (framesNow() + kPeriodFrames - 1) / kPeriodFrames;
+    gAudio.lastEpoch = __atomic_load_n(&gIoa2.output_epoch, __ATOMIC_ACQUIRE);
     c->out_frames = 0;
     gAudio.inFlight = 0;
     gAudio.statusRead = false;
@@ -824,12 +837,17 @@ void serve(uint32_t ms) {
             if ((want & ShengAudioInputRunning) && !gAudio.capturing) startInput();
             if (!(want & ShengAudioInputRunning) && gAudio.capturing) stopInput();
             if (__atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE)) native_ioa2_audio_tick();
+            const uint32_t curEpoch = __atomic_load_n(&gIoa2.output_epoch, __ATOMIC_ACQUIRE);
+            if (curEpoch != gAudio.lastEpoch) {
+                gAudio.lastEpoch = curEpoch;
+                if (gAudio.running) gAudio.first = gAudio.done;
+            }
             native_audio_ioa2[0] = __atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE);
             native_audio_ioa2[1] = __atomic_load_n(&gIoa2.speaker_running, __ATOMIC_ACQUIRE);
             native_audio_ioa2[2] = __atomic_load_n(&gIoa2.speaker_starts, __ATOMIC_RELAXED);
             native_audio_ioa2[3] = __atomic_load_n(&gIoa2.control_sets, __ATOMIC_RELAXED);
             native_audio_ioa2[4] = __atomic_load_n(&gIoa2.speaker_volume, __ATOMIC_RELAXED);
-            native_audio_ioa2[5] = __atomic_load_n(&gIoa2.output_epoch, __ATOMIC_ACQUIRE);
+            native_audio_ioa2[5] = curEpoch;
         }
         ArAnswer a;
         if (nextAnswer(a, gAudio.running || gAudio.capturing ? 100 : 1000)) handle(a);

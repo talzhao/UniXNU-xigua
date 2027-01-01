@@ -539,15 +539,20 @@ compile_c(IOA2 / 'src/NativeIOA2Core.c', board_dir / 'NativeIOA2Core.o', extra=i
 ioa2_raw_s = board_dir / 'NativeIOA2Audio.raw.s'
 ioa2_patched_s = board_dir / 'NativeIOA2Audio.s'
 compile_cpp(IOA2 / 'src/NativeIOA2Audio.cpp', ioa2_raw_s, ('-S', *ioa2_flags))
-ioa2_kc_candidates = (
+ioa2_kc_candidates = [
     ROOT / 'build/ipsw/kernelcache.decompressed',
     ROOT / '.cache/ipsw/24A446/kernelcache.decompressed',
     ROOT / 'out/ipsw/24A446/kernelcache.decompressed',
-)
+]
+ioa2_kc_candidates += sorted((ROOT / '.cache/firmware/kernelcache.macho').glob('*')) if (ROOT / '.cache/firmware/kernelcache.macho').is_dir() else []
+ioa2_kc_candidates += sorted(ROOT.glob('**/kernelcache.decompressed'))
 ioa2_kc = next((p for p in ioa2_kc_candidates if p.is_file()), None)
 ioa2_patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py', '--in', ioa2_raw_s, '--out', ioa2_patched_s]
 if ioa2_kc is not None:
+    print(f'NativeIOA2Audio: verifying PAC vtable against {ioa2_kc}')
     ioa2_patch_cmd += ['--kernelcache', ioa2_kc]
+else:
+    print('WARNING: NativeIOA2Audio: no decompressed kernelcache found for PAC vtable verification')
 run(ioa2_patch_cmd)
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c',
      ioa2_patched_s, '-o', board_dir / 'NativeIOA2Audio.late.o'])

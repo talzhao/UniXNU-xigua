@@ -74,10 +74,9 @@
     TFA_BF(0x75, 12,  8, 0x10),                                                        \
     TFA_BF(0x76,  8,  3, 0x1e),                                                        \
     TFA_BF(0x76, 14,  9, (g76)),                                                       \
-    /* speaker / speakerR profile */                                                   \
+    /* speaker / speakerR profile (AMPE=1 is deferred until MI2S clocks lock) */        \
     TFA_BF(0x64, 15, 14, 0x00),                                                        \
     TFA_BF(0x23,  1,  1, 0x01),                                                        \
-    TFA_BF(0x00,  4,  4, 0x01),                                                        \
     TFA_BF(0x61,  9,  6, (g61)),                                                       \
     TFA_BF(0x02,  4,  4, 0x00),                                                        \
     TFA_BF(0x62, 15, 14, 0x00)
@@ -91,11 +90,8 @@ static const Tfa9874Op kInitRight[] = {
 };
 
 static const Tfa9874Op kPowerUp[] = {
-    TFA_BF(0x00, 0, 0, 0x0), /* Clear PWDN */
-    TFA_US(10000),           /* Wait for TDM/PLL clocks to settle */
-    TFA_BF(0x00, 4, 4, 0x1), /* Set AMPE */
-    TFA_BF(0x01, 2, 2, 0x1), /* Set MANSCONF */
-    TFA_US(25000),           /* Wait for STATUS0.AMPS (bit 14) */
+    TFA_BF(0x00, 0, 0, 0x0), /* Clear PWDN; AMPE/MANSCONF are set after MI2S graph starts */
+    TFA_US(5000),
 };
 
 static const Tfa9874Op kPowerDown[] = {
