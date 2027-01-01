@@ -143,7 +143,7 @@ kernel_args = [
   # No sheng-staged-apps: on 27 the deletable system apps come through the staged apps union, and a copy in Data makes the
   # first-boot migration install them as system app upgrades, which installd refuses ("System app upgrade is missing upgrade
   # entitlement"; iPadOS boot 6, DMLastMigrationResults success = false).
-  "no-lc=1", "vsync=60", "vsync-fixed=1", "sheng-disable-watchdogd=1", "sheng-lite=1",
+  "no-lc=1", "vsync=120", "vsync-fixed=1", "aston-120hz=1", "aston-dpu=1", "sheng-disable-watchdogd=1", "sheng-lite=1",
 ]
 
 [payload.runtime]

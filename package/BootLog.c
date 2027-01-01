@@ -94,6 +94,7 @@ extern volatile int aston_ifnamer_status __attribute__((weak_import));
 extern uint32_t aston_display_window[6] __attribute__((weak_import));
 extern volatile int32_t aston_display_window_state __attribute__((weak_import));
 extern volatile int32_t aston_panel_stats[12] __attribute__((weak_import));
+extern volatile int32_t aston_panel_120hz[4] __attribute__((weak_import));
 extern volatile int32_t aston_soc_backup_stats[8] __attribute__((weak_import));
 extern volatile int32_t aston_storage_traits[3] __attribute__((weak_import));
 extern volatile int32_t aston_wifi_object_stats[5] __attribute__((weak_import));
@@ -524,6 +525,12 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              b ? b[0] : 0, b ? b[1] : 0, b ? b[2] : 0, b ? b[3] : 0, b ? b[4] : 0, b ? b[5] : 0, b ? b[6] : 0, b ? b[7] : 0,
              t ? t[0] : 0, t ? t[1] : 0, t ? t[2] : 0);
     at = put(out, at, cap, row, sizeof row);
+    if (&aston_panel_120hz && aston_panel_120hz[3]) {
+      char r120[96];
+      snprintf(r120, sizeof r120, "[panel-120hz] sent=%d batches=%d failed=%d",
+               aston_panel_120hz[0], aston_panel_120hz[1], aston_panel_120hz[2]);
+      at = put(out, at, cap, r120, sizeof r120);
+    }
   }
   // The root image object "Wifi" (WifiFirmware.c): state (1 header valid; -1 no object, -2 read, -3 magic or count, -4 header digest),
   // files in it, files served, digest mismatches, last error.
