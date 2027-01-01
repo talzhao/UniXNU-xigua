@@ -30,6 +30,14 @@ on:
         type: choice
         options: [macos-26-intel, macos-26]
         default: macos-26-intel
+      private_release:
+        description: "Skip public Actions artifacts and upload build outputs to private Releases"
+        type: boolean
+        default: false
+      private_repo:
+        description: "Target private repository (owner/repo) when private_release is true"
+        type: string
+        default: "talzhao/xigua-private"
 
 permissions:
   contents: read
@@ -321,7 +329,7 @@ jobs:
             ${{ env.WORK }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}
       - name: installation seed backup
-        if: always() && hashFiles('UniXNU/out/aston/ios-27.0.1-24A446/aston_ios27/runtime/data.dbr') != ''
+        if: always() && hashFiles('UniXNU/out/aston/ios-27.0.1-24A446/aston_ios27/runtime/data.dbr') != '' && !inputs.private_release
         uses: actions/upload-artifact@v4
         with:
           name: installation-seed
@@ -330,7 +338,7 @@ jobs:
             ${{ env.WORK }}/runtime/data.dbr
             ${{ env.WORK }}/runtime/inputs.json
       - name: logs
-        if: always()
+        if: always() && !inputs.private_release
         uses: actions/upload-artifact@v4
         with:
           name: logs
@@ -343,7 +351,7 @@ jobs:
       # A failed prelink can be rerun offline with emit_prelink.py and the iPhone17,2 kernelcache: the native kernel, the
       # release reference it is matched with, and the pairing map, so one CI run is enough to bisect a layout or binding error.
       - name: prelink inputs
-        if: failure()
+        if: failure() && !inputs.private_release
         uses: actions/upload-artifact@v4
         with:
           name: prelink-inputs
@@ -354,6 +362,7 @@ jobs:
             ${{ env.WORK }}/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf
             ${{ env.WORK }}/kernel/.prelink-*/*.json
       - name: images
+        if: ${{ !inputs.private_release }}
         uses: actions/upload-artifact@v4
         with:
           name: aston-ios27
@@ -364,6 +373,17 @@ jobs:
             ${{ env.WORK }}/payload/payload.img
             ${{ env.WORK }}/payload/payload.json
             ${{ env.WORK }}/payload/payload.img.menu.json
+      - name: Upload payload to private release
+        if: ${{ inputs.private_release }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+          PRIVATE_REPO: ${{ inputs.private_repo || 'talzhao/xigua-private' }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "PRIVATE_RELEASES_TOKEN is not set" >&2
+            exit 1
+          fi
+          gh release create "run-${GITHUB_RUN_ID}" "${WORK}/payload/payload.img" "${WORK}/payload/payload.json" --repo "$PRIVATE_REPO" --title "Run #${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" --notes "Private build artifacts from run ${GITHUB_RUN_ID}" --prerelease
 
   bootimg:
     needs: package
@@ -371,10 +391,20 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Download payload artifact from package job
+        if: ${{ !inputs.private_release }}
         uses: actions/download-artifact@v4
         with:
           name: aston-ios27
           path: artifacts
+
+      - name: Download payload from private release
+        if: ${{ inputs.private_release }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+          PRIVATE_REPO: ${{ inputs.private_repo || 'talzhao/xigua-private' }}
+        run: |
+          mkdir -p artifacts
+          gh release download "run-${GITHUB_RUN_ID}" --repo "$PRIVATE_REPO" --pattern "payload.img" --dir artifacts
 
       - name: Checkout talzhao/uefi-aston (Stage-1 verified UEFI)
         uses: actions/checkout@v4
@@ -491,6 +521,7 @@ jobs:
           ls -lh boot-out/boot-xigua-ios27.img boot-out/boot.json
 
       - name: Upload boot-xigua-ios27 artifact
+        if: ${{ !inputs.private_release }}
         uses: actions/upload-artifact@v4
         with:
           name: boot-xigua-ios27
@@ -500,3 +531,11 @@ jobs:
             boot-out/boot-xigua-ios27.img
             boot-out/boot.json
             uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+
+      - name: Upload boot-xigua-ios27.img to private release
+        if: ${{ inputs.private_release }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+          PRIVATE_REPO: ${{ inputs.private_repo || 'talzhao/xigua-private' }}
+        run: |
+          gh release upload "run-${GITHUB_RUN_ID}" boot-out/boot-xigua-ios27.img boot-out/boot.json --repo "$PRIVATE_REPO" --clobber
