@@ -447,6 +447,12 @@ jobs:
           . .venv/bin/activate
           python build_uefi.py -d aston -m 0 -r DEBUG
 
+      - name: Build TianoCompress from Mu_Basecore BaseTools
+        run: |
+          make -C uefi-aston/Mu_Basecore/BaseTools/Source/C -j"$(nproc)"
+          sudo install -m 0755 uefi-aston/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress /usr/local/bin/TianoCompress
+          which TianoCompress
+
       - name: Pack boot-xigua-ios27.img (header v4 + embedded uefi-chunks payload)
         run: |
           python3 - <<'PY'
