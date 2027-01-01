@@ -699,6 +699,29 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 input_objects += [usb_late, USB_OUT / 'usb-bindings.o', USB_OUT / 'usb-addresses.o', USB_OUT / 'UsbProbe.o']
 print(f'USB: {len(usb_bindings)} original bindings, {usb_vt} and {xhci_vt} match the original diversities')
 print(f'Board drivers: {len(board_objects)} objects')
+
+IRIS = Path(os.environ.get('QCOM_IRIS_DIR') or (WIFI.parent / 'QcomIris'))
+if (IRIS / 'include/QcomIrisDevice.h').exists() and (IRIS / 'kernel/VtParavirt.cpp').exists():
+    IRIS_OUT = board_dir / 'qcom-iris'
+    IRIS_OUT.mkdir(parents=True, exist_ok=True)
+    input_objects += [Path(line.split(' ', 1)[1]) for line in run(['python3', Path(__file__).resolve().parent / 'build-qcom-iris.py', IRIS, IRIS_OUT / 'c',
+        '--tree', ROOT], text=True).splitlines() if line.startswith('OBJ ')]
+    for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):
+        compile_c(ROOT / 'kits/Sm8550Platform' / (stem + '.c'), IRIS_OUT / (stem + '.o'))
+        input_objects.append(IRIS_OUT / (stem + '.o'))
+    iris_flags = ('-I', str(IRIS / 'include'), '-I', str(IRIS / 'kernel'), '-I', str(IRIS / 'shim'),
+                  '-I', str(IRIS / 'deps/linux/drivers/media/platform/qcom/iris'), '-I', str(ROOT / 'kits/Sm8550Platform'), '-I', str(ROOT / 'kits/ArmSmmu4K'))
+    pkg_dir = Path(__file__).resolve().parents[1] / 'package'
+    vp_src = KITS / 'VideoProbe.cpp' if (KITS / 'VideoProbe.cpp').exists() else pkg_dir / 'VideoProbe.cpp'
+    vt_src = KITS / 'VideoToolboxProbe.cpp' if (KITS / 'VideoToolboxProbe.cpp').exists() else pkg_dir / 'VideoToolboxProbe.cpp'
+    for src in (vp_src, vt_src, IRIS / 'kernel/IrisMedia.cpp', IRIS / 'kernel/VtHost.cpp', IRIS / 'kernel/VtParavirt.cpp'):
+        compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags + ('-Os',))
+    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp',
+         IRIS_OUT / 'VtParavirt.o', IRIS_OUT / 'VtParavirt.late.o'])
+    input_objects += [IRIS_OUT / 'VideoProbe.o', IRIS_OUT / 'VideoToolboxProbe.o', IRIS_OUT / 'IrisMedia.o', IRIS_OUT / 'VtHost.o',
+                      IRIS_OUT / 'VtParavirt.late.o']
+    print('Video: QcomIris VPU + VideoToolbox paravirt host enabled')
+
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o', OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
