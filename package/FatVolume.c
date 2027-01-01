@@ -21,14 +21,16 @@ int fat_mount(FatVolume *v, uint64_t size, FatRead read, void *context)
     if (size < sizeof b) return FatNotFat;
     if (vread(v, 0, b, sizeof b)) return FatReadError;
     const uint32_t bps = le16(b + 11), spc = b[13], reserved = le16(b + 14), fats = b[16], root = le16(b + 17);
-    const uint32_t total = le16(b + 19) ? le16(b + 19) : le32(b + 32);
+    uint64_t total = le16(b + 19) ? le16(b + 19) : le32(b + 32);
     const uint32_t fat_sectors = le16(b + 22) ? le16(b + 22) : le32(b + 36);
     if (b[510] != 0x55 || b[511] != 0xaa) return FatNotFat;
     if (bps < 512 || bps > sizeof v->sector || (bps & (bps - 1)) || !spc || (spc & (spc - 1)) || !reserved || !fats || !fat_sectors)
         return FatNotFat;
     const uint64_t root_sectors = ((uint64_t)root * 32 + bps - 1) / bps;
     const uint64_t data_sector = reserved + (uint64_t)fats * fat_sectors + root_sectors;
-    if (total <= data_sector || (uint64_t)total * bps > size) return FatNotFat;
+    /* Clamp BPB total sectors to the actual partition size (e.g. Ace 2 Pro modem_a: 320 MiB BPB in 300 MiB partition). */
+    if (total > size / bps) total = size / bps;
+    if (total <= data_sector) return FatNotFat;
     const uint64_t clusters = (total - data_sector) / spc;
     if (clusters < 4085) return FatNotFat;  /* FAT12 */
     v->fat32 = clusters >= 65525;
