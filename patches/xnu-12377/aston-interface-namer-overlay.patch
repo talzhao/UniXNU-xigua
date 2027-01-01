@@ -12,10 +12,12 @@ index cb6c40e..e3ca333 100644
  static void
  native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
  {
-@@ -8697,6 +8700,15 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
- 	native_gpu_addon_mount(p, scratch, 0xa00, audio_source, sizeof(audio_source), audio_point, sizeof(audio_point),
- 	    "/System/Library/Audio/Plug-Ins/HAL/BuiltinAudioPlugin.driver", "/System/Library/Audio/Plug-Ins/HAL/ShengAudio.driver/Info.plist",
- 	    &native_gpu_addon4_stage, &native_gpu_addon4_status);
+@@ -8692,8 +8695,17 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 	native_gpu_addon_mount(p, scratch, 0xe00, floating_source, sizeof(floating_source), floating_point, sizeof(floating_point),
+ 	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
+ 	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/assets/Red Light.HEIC",
+ 	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
+ 	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/Red-Light.png", &native_gpu_addon5_stage, &native_gpu_addon5_status);
 +	/* aston: configd's InterfaceNamer plugin with short wait timeouts (UniXNU-aston scripts/aston-runtime-overlays.py). This kernel
 +	 * has no IONetworkStack, so the plugin published Plugin:InterfaceNamer only at its 300 s timeout, and Settings, which waits for
 +	 * that key at launch, hung until then. The sealed _CodeSignature stays visible below the owner's Info.plist. */
