@@ -45,7 +45,123 @@ static const char lite_jobs[]=
 // panicked the board (untagged-203fd45bf).
 char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1";
 static char policy[2048],jobs[200];
+static char prefs_buf[4096];
 volatile int sheng_watchdog_policy_status=-1;
+volatile int sheng_assistant_dictation_fix_status=-1;
+
+static const char assistant_offline_key[] = "Offline Dictation Status";
+static const char assistant_support_plist[] =
+ "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+ "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+ "<plist version=\"1.0\"><dict>\n"
+ "<key>Allow Explicit Content</key><true/>\n"
+ "<key>Dictation Allowed</key><true/>\n"
+ "<key>Dictation Enabled</key><false/>\n"
+ "<key>Offline Dictation Status</key><dict/>\n"
+ "<key>Suppress Dictation Opt In</key><false/>\n"
+ "</dict></plist>\n";
+static const char assistant_backedup_plist[] =
+ "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+ "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+ "<plist version=\"1.0\"><dict>\n"
+ "<key>Always Print Siri Response Override</key><false/>\n"
+ "<key>Offline Dictation Status</key><dict/>\n"
+ "</dict></plist>\n";
+
+// Byte-level substring search (safe for binary bplist00 containing NUL bytes).
+static int buf_contains(const char *buf, size_t len, const char *needle) {
+ size_t nlen = strlen(needle);
+ if (nlen == 0 || len < nlen) return 0;
+ for (size_t i = 0; i <= len - nlen; ++i) {
+  if (buf[i] == needle[0] && memcmp(buf + i, needle, nlen) == 0) return 1;
+ }
+ return 0;
+}
+
+// Ensure an assistant preference plist defines "Offline Dictation Status" = {}
+// to break the AFDictationConnection forcedOfflineDictationIsAvailableForLanguage:
+// nil-cache re-entrancy loop (uid=501/gid=501 mobile:mobile, mode 0600, O_NOFOLLOW).
+static int sheng_ensure_assistant_plist(proc_t p, uint64_t scratch, const char *path, const char *xml) {
+ int error = 0, fd = -1;
+ int32_t result = 0;
+ size_t got = 0;
+ if ((error = copyout(path, scratch, strlen(path) + 1))) return error;
+ struct open_args rop = {.path = scratch, .flags = O_RDONLY | O_NOFOLLOW, .mode = 0};
+ error = open(p, &rop, &result);
+ if (error == 0) {
+  fd = result;
+  while (got < sizeof(prefs_buf)) {
+   size_t want = sizeof(prefs_buf) - got;
+   if (want > 0x1f0) want = 0x1f0;
+   struct read_args rd = {.fd = fd, .cbuf = scratch + 0x200, .nbyte = want};
+   user_ssize_t nread = 0;
+   error = read(p, &rd, &nread);
+   if (error || nread <= 0) break;
+   if ((error = copyin(scratch + 0x200, prefs_buf + got, (size_t)nread))) break;
+   got += (size_t)nread;
+  }
+  struct close_args cl = {.fd = fd};
+  int ce = sys_close(p, &cl, &result);
+  fd = -1;
+  if (!error) error = ce;
+  if (error) return error;
+  if (buf_contains(prefs_buf, got, assistant_offline_key)) {
+   printf("sheng assistant plist already has Offline Dictation Status: %s\n", path);
+   return 0;
+  }
+  if (got == sizeof(prefs_buf)) {
+   printf("sheng assistant plist skipped (>%u B without Offline Dictation Status): %s\n", (unsigned)sizeof(prefs_buf), path);
+   return 0;
+  }
+ } else if (error != ENOENT) {
+  return error;
+ }
+ size_t total = strlen(xml);
+ if ((error = copyout(path, scratch, strlen(path) + 1))) return error;
+ struct open_args wop = {.path = scratch, .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, .mode = 0600};
+ if ((error = open(p, &wop, &result))) return error;
+ fd = result;
+ for (size_t sent = 0; sent < total;) {
+  size_t piece = total - sent < 0x1f0 ? total - sent : 0x1f0;
+  if ((error = copyout(xml + sent, scratch + 0x200, piece))) goto out;
+  struct write_args wr = {.fd = fd, .cbuf = scratch + 0x200, .nbyte = piece};
+  user_ssize_t written = 0;
+  if ((error = write(p, &wr, &written))) goto out;
+  if (written != (user_ssize_t)piece) { error = EIO; goto out; }
+  sent += piece;
+ }
+ struct fchown_args owner = {.fd = fd, .uid = 501, .gid = 501};
+ if ((error = fchown(p, &owner, &result))) goto out;
+ struct fchmod_args mode = {.fd = fd, .mode = 0600};
+ if ((error = fchmod(p, &mode, &result))) goto out;
+ struct fsync_args sync = {.fd = fd};
+ if ((error = fsync(p, &sync, &result))) goto out;
+ struct fstat64_args sa = {.fd = fd, .ub = scratch + 0x800};
+ struct stat64 st = {0};
+ if ((error = sys_fstat64(p, &sa, &result)) || (error = copyin(sa.ub, &st, sizeof(st)))) goto out;
+ if (st.st_uid != 501 || st.st_gid != 501 || !S_ISREG(st.st_mode) || (st.st_mode & 0777) != 0600 || st.st_size != (off_t)total)
+  error = EINVAL;
+out:
+ if (fd >= 0) {
+  struct close_args cl = {.fd = fd};
+  int ce = sys_close(p, &cl, &result);
+  if (!error) error = ce;
+ }
+ printf("sheng assistant plist write %s: %d\n", path, error);
+ return error;
+}
+
+static int sheng_boot_assistant_offline_dictation_fix(proc_t p, uint64_t scratch) {
+ int e1 = sheng_ensure_assistant_plist(p, scratch,
+  "/private/var/mobile/Library/Preferences/com.apple.assistant.support.plist",
+  assistant_support_plist);
+ int e2 = sheng_ensure_assistant_plist(p, scratch,
+  "/private/var/mobile/Library/Preferences/com.apple.assistant.backedup.plist",
+  assistant_backedup_plist);
+ int err = e1 ? e1 : e2;
+ sheng_assistant_dictation_fix_status = err;
+ return err;
+}
 
 // sheng-setup=1 or data-reset=2 (the install entry's "show Hello" choice): remove Setup's completion flags once, so this boot shows the Hello page.
 // iPadOS writes them again when Setup finishes, so later boots do not show it. Absent files are fine.
@@ -155,5 +271,6 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  sheng_watchdog_policy_status=error;
  if(lite==2 && !error)printf("sheng launch policy: disabled com.apple.iconservices.iconservicesagent\n");
  printf("sheng bring-up watchdogd launch policy: %d (hardware watchdog not implemented)\n",error);
+ if(!error)(void)sheng_boot_assistant_offline_dictation_fix(p,scratch);
  return error;
 }
