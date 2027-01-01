@@ -311,7 +311,7 @@ def compile_cpp(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
-def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json'):
+def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json', extra=()):
     """A C board core with the flags of one kernel C file (osfmk for the cores, bsd for the VFS readers)."""
     rc = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837' / recipe).read_text().strip().rstrip(','))
     cmd, args, i = [], rc['arguments'], 0
@@ -328,7 +328,7 @@ def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json'):
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
-    cmd += ['-Wall', '-Wextra', '-Werror', '-mgeneral-regs-only', '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng')]
+    cmd += ['-Wall', '-Wextra', '-Werror', '-mgeneral-regs-only', '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng'), *extra]
     run(cmd, cwd=rc['directory'])
 
 
@@ -511,13 +511,15 @@ if WITH_WIFI:
 BLUETOOTH = Path(os.environ.get('QCA_BLUETOOTH_DIR') or
                  (ROOT / 'drivers/QcaBluetooth' if (ROOT / 'drivers/QcaBluetooth').is_dir() else DEVICE / 'drivers/QcaBluetooth'))
 require((BLUETOOTH / 'include/qbt.h').exists(), 'QcaBluetooth module directory')
+IOA2 = Path(os.environ.get('NATIVE_IOA2_AUDIO_DIR') or DEVICE / 'drivers/NativeIOA2Audio')
+require((IOA2 / 'include/NativeIOA2Audio.h').exists(), 'NativeIOA2Audio module directory')
 board_objects = []
 # The boot screen draws text with Mu-Silicium's Font.h (the panic screen's font), from the firmware tree UNIXNU_UEFI names.
 FONT = Path(os.environ.get('UNIXNU_UEFI') or ROOT / 'uefi-sheng') / 'Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib'
 require((FONT / 'Font.h').exists(), 'Mu-Silicium FrameBufferSerialPortLib/Font.h (UNIXNU_UEFI)')
 for stem, extra in [('AstonBootScreen', ('-I', str(FONT))), ('AstonDisplayWindow', ()), ('AstonStorageTraits', ()), ('AstonPanel', ()), ('AstonDisplaySurvey', ()), ('CpuFreqProbe', ())] +                    ([('WifiProbe', ('-I', str(WIFI / 'include')))] if WITH_WIFI else []) + [
                     ('BluetoothProbe', ('-I', str(BLUETOOTH / 'include'), '-I', str(ROOT / 'kits/Sm8550Platform'))),
-                    ('AdspProbe', ()), ('AudioProbe', ()),
+                    ('AdspProbe', ()), ('AudioProbe', ('-I', str(IOA2 / 'include'))),
                     ('BacklightProbe', ()), ('DisplayTimingProbe', ()), ('BatteryProbe', ()),
                     # GPU power, GMU and the Metal accelerator publication (sheng-gpu-power, sheng-gpu-metal), as on iPadOS 17.
                     ('GpuPowerProbe', tuple(x for d in ('drivers/Adreno740', 'kits/ArmSmmu4K', 'kits/AdrenoFirmware', 'kits/AdrenoPM4',
@@ -525,11 +527,20 @@ for stem, extra in [('AstonBootScreen', ('-I', str(FONT))), ('AstonDisplayWindow
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
     board_objects.append(board_dir / (stem + '.o'))
 for stem, extra in ([('WifiNet', ('-I', str(WIFI / 'include')))] if WITH_WIFI else []) + [
-        ('AppleARMBacklight', ()), ('ShengBattery', ()), ('ShengAudioService', ())]:
+        ('AppleARMBacklight', ()), ('ShengBattery', ())]:
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol=__GLOBAL__sub_I_{stem}.cpp',
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
     board_objects.append(board_dir / (stem + '.late.o'))
+# NativeIOA2Audio: pure-kernel IOAudio2Device endpoints (replaces ShengAudioService.cpp).
+ioa2_flags = ('-I', str(IOA2 / 'include'))
+compile_c(IOA2 / 'src/NativeIOA2Core.c', board_dir / 'NativeIOA2Core.o', extra=ioa2_flags)
+compile_cpp(IOA2 / 'src/NativeIOA2Audio.cpp', board_dir / 'NativeIOA2Audio.o', ioa2_flags)
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeIOA2Audio.cpp',
+     board_dir / 'NativeIOA2Audio.o', board_dir / 'NativeIOA2Audio.late.o'])
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c',
+     IOA2 / 'abi/ios27-24A446/IOAudio2Bindings.S', '-o', board_dir / 'IOAudio2Bindings.o'])
+board_objects += [board_dir / 'NativeIOA2Core.o', board_dir / 'NativeIOA2Audio.late.o', board_dir / 'IOAudio2Bindings.o']
 # aston: AstonGaugeBus and AstonGauge are the fuel gauge path of ShengBattery.cpp (sheng-battery=2); AstonHaltRestart is restart
 # and power off through PSCI.
 for stem in ('QcomMdt', 'FatVolume', 'QcomQrtr', 'ShengQrtr', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh', 'ShengBattmgr',

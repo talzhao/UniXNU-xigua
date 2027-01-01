@@ -186,6 +186,7 @@ extern uint32_t native_ufs_dpu_live(unsigned reg) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_audio_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_audio_amps[6][4] __attribute__((weak_import));
+extern volatile uint16_t native_audio_tfa_regs[2][22] __attribute__((weak_import));
 extern volatile int32_t native_adsp_audio[8] __attribute__((weak_import));
 extern volatile int32_t native_mic_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_audio_service[8] __attribute__((weak_import));
@@ -1529,6 +1530,23 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
                native_audio_amps[4][0], native_audio_amps[4][1], native_audio_amps[4][2], native_audio_amps[4][3],
                native_audio_amps[5][0], native_audio_amps[5][1], native_audio_amps[5][2], native_audio_amps[5][3]);
       at = put(out, at, cap, row, sizeof row);
+    }
+    if (&native_audio_tfa_regs) {
+      for (unsigned amp = 0; amp < 2; ++amp) {
+        if (!native_audio_amps || !native_audio_amps[amp][0]) continue;
+        char trow[192];
+        snprintf(trow, sizeof trow, "[tfa%x] 00:%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
+                 native_audio_amps[amp][0],
+                 native_audio_tfa_regs[amp][0], native_audio_tfa_regs[amp][1], native_audio_tfa_regs[amp][2],
+                 native_audio_tfa_regs[amp][3], native_audio_tfa_regs[amp][4], native_audio_tfa_regs[amp][5],
+                 native_audio_tfa_regs[amp][6], native_audio_tfa_regs[amp][7], native_audio_tfa_regs[amp][8],
+                 native_audio_tfa_regs[amp][9], native_audio_tfa_regs[amp][10], native_audio_tfa_regs[amp][11],
+                 native_audio_tfa_regs[amp][12], native_audio_tfa_regs[amp][13], native_audio_tfa_regs[amp][14],
+                 native_audio_tfa_regs[amp][15], native_audio_tfa_regs[amp][16], native_audio_tfa_regs[amp][17],
+                 native_audio_tfa_regs[amp][18], native_audio_tfa_regs[amp][19], native_audio_tfa_regs[amp][20],
+                 native_audio_tfa_regs[amp][21]);
+        at = put(out, at, cap, trow, sizeof trow);
+      }
     }
     // The audio channel's GLINK sends (AdspProbe.cpp noteChannel): sent, deferred, refused, queued, intent asked, remote intents, the
     // largest remote intent, the last deferred length.

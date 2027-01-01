@@ -34,14 +34,13 @@ extern "C" {
 #include "SmmuBypass.h"
 #include "QcomRpmh.h"
 #include "ShengAudioAbi.h"
+#include "NativeIOA2Audio.h"
 }
 #include <IOKit/IOService.h>
 #include <libkern/OSKextLib.h>
 #include <mach/kmod.h>
 
 extern kmod_info_t g_kernel_kmod_info;
-extern "C" void native_audio_service_static_init(void) __asm__("__GLOBAL__sub_I_ShengAudioService.cpp");
-extern "C" void sheng_audio_service_start(void);
 extern "C" bool sm8550_gcc_update32(volatile uint32_t *,uint32_t,uint32_t) __attribute__((weak_import));
 
 extern "C" ShengAdspChannel *sheng_adsp_channel(const char *, uint32_t, uint32_t, int, const ShengAdspClient *, void *) __attribute__((weak_import));
@@ -55,6 +54,9 @@ extern "C" {volatile int32_t native_audio_stats[16];}
 extern "C" {volatile int32_t native_audio_passed;}   // buffer answers command() passed on to handle()
 // Per amplifier: I2C address, init STATUS0, playing STATUS0, reserved.
 extern "C" {volatile uint32_t native_audio_amps[TFA9874_AMPS][4];}
+// TFA9874 playing-state register dump (0x00..0x15) per amplifier, for SHLOG001 diagnostics.
+extern "C" {volatile uint16_t native_audio_tfa_regs[TFA9874_AMPS][22];}
+static NativeIOA2SharedState gIoa2;
 // The microphone path (sheng-audio bit 2, after the speaker graphs): [0] stage (positive progress, negative the step that failed), [1] last PRM
 // status, [2] codec rail (bit 0 found, bit 1 voted), [3] TX SoundWire master version, [4] its link status, [5] device status register
 // (2 bits per device number), [6] device 1 id bytes 5..4 | 3..0 low word, [7] high word, [8] the codec's efuse register, [9] its chip
@@ -429,11 +431,25 @@ void readAmpStatus() {
     int32_t locked = 0;
     for (unsigned amp = 0; amp < TFA9874_AMPS; ++amp) {
         if (!(native_audio_stats[6] & (1 << amp))) continue;
+        const uint8_t address = tfa9874_amp_address(amp);
         uint16_t status = 0;
-        if (!tfaReadReg(tfa9874_amp_address(amp), TFA9874_REG_STATUS0, &status)) continue;
+        if (!tfaReadReg(address, TFA9874_REG_STATUS0, &status)) continue;
         native_audio_amps[amp][2] = status;
         native_audio_amps[amp][3] = 0;
         if (status & TFA9874_STATUS_CLKS) locked |= 1 << amp;
+        for (unsigned r = 0; r < 22; ++r) {
+            uint16_t val = 0;
+            if (tfaReadReg(address, static_cast<uint8_t>(r), &val)) {
+                native_audio_tfa_regs[amp][r] = val;
+            }
+        }
+        IOLog("[tfa%x] 00:%04x 01:%04x 02:%04x 04:%04x 0f:%04x 10:%04x 11:%04x 12:%04x 13:%04x 14:%04x 15:%04x\n",
+              address, native_audio_tfa_regs[amp][0x00], native_audio_tfa_regs[amp][0x01],
+              native_audio_tfa_regs[amp][0x02], native_audio_tfa_regs[amp][0x04],
+              native_audio_tfa_regs[amp][0x0f], native_audio_tfa_regs[amp][0x10],
+              native_audio_tfa_regs[amp][0x11], native_audio_tfa_regs[amp][0x12],
+              native_audio_tfa_regs[amp][0x13], native_audio_tfa_regs[amp][0x14],
+              native_audio_tfa_regs[amp][0x15]);
     }
     native_audio_stats[7] = locked;
     native_audio_stats[8] = 0;
@@ -571,31 +587,48 @@ bool submit(uint64_t n) {
     uint8_t b[GPR_MAX_PACKET];
     const uint32_t slot = (uint32_t)(n % kSlots);
     int16_t *dst = reinterpret_cast<int16_t *>(gAudio.bufferVa + slot * kPeriodBytes);
-    const uint32_t at = (uint32_t)((n * kPeriodFrames) % kRingFrames), head = kRingFrames - at < kPeriodFrames ? kRingFrames - at : kPeriodFrames;
-    memcpy(dst, gAudio.out + at * kChannels, head * kChannels * 2);
-    if (head < kPeriodFrames) memcpy(dst + head * kChannels, gAudio.out, (kPeriodFrames - head) * kChannels * 2);
-    if (!gAudio.tone) {
-        memset(gAudio.out + at * kChannels, 0, head * kChannels * 2);
-        if (head < kPeriodFrames) memset(gAudio.out, 0, (kPeriodFrames - head) * kChannels * 2);
-        // Late: the audio server is running and had not written the period yet (the five seconds kept after a stop do not count).
-        uint64_t recent = 0;
-        nanoseconds_to_absolutetime(100000000ULL, &recent);
-        if ((gAudio.want & ShengAudioOutputRunning) && mach_absolute_time() - gAudio.ctl->out_written_host < recent &&
-            gAudio.ctl->out_written < (n + 1) * kPeriodFrames) {
-            gAudio.ctl->out_late = gAudio.ctl->out_late + 1;
-        }
-        // A hole: a period the plug-in had written past that still holds 64 silent frames in a row while sound was playing.
-        else if ((gAudio.want & ShengAudioOutputRunning) && gAudio.ctl->out_written >= (n + 1) * kPeriodFrames) {
-            uint32_t run = 0, longest = 0, loud = 0;
-            for (uint32_t i = 0; i < kPeriodFrames; ++i) {
-                const bool quiet = dst[2 * i] == 0 && dst[2 * i + 1] == 0;
-                run = quiet ? run + 1 : 0;
-                if (run > longest) longest = run;
-                if (!quiet) loud++;
+    const bool ioa2Active = !gAudio.tone && gIoa2.speaker_ring && __atomic_load_n(&gIoa2.speaker_running, __ATOMIC_ACQUIRE);
+    if (ioa2Active) {
+        const uint32_t scaleQ15 = native_ioa2_volume_q15(__atomic_load_n(&gIoa2.speaker_volume, __ATOMIC_RELAXED));
+        const uint32_t ringAt = (uint32_t)((n * kPeriodFrames) % NATIVE_IOA2_RING_FRAMES);
+        int16_t *ring = gIoa2.speaker_ring;
+        for (uint32_t i = 0; i < kPeriodFrames; ++i) {
+            const uint32_t idx = ((ringAt + i) % NATIVE_IOA2_RING_FRAMES) * kChannels;
+            for (uint32_t ch = 0; ch < kChannels; ++ch) {
+                const int32_t raw = ring[idx + ch];
+                ring[idx + ch] = 0;
+                const int32_t scaled = (raw * (int32_t)scaleQ15) >> 15;
+                dst[i * kChannels + ch] = (int16_t)(scaled > 32767 ? 32767 : scaled < -32768 ? -32768 : scaled);
             }
-            if (longest >= 64 && loud) gAudio.ctl->out_holes = gAudio.ctl->out_holes + 1;
         }
         notePeak(dst, kPeriodFrames * kChannels, 0);
+    } else {
+        const uint32_t at = (uint32_t)((n * kPeriodFrames) % kRingFrames), head = kRingFrames - at < kPeriodFrames ? kRingFrames - at : kPeriodFrames;
+        memcpy(dst, gAudio.out + at * kChannels, head * kChannels * 2);
+        if (head < kPeriodFrames) memcpy(dst + head * kChannels, gAudio.out, (kPeriodFrames - head) * kChannels * 2);
+        if (!gAudio.tone) {
+            memset(gAudio.out + at * kChannels, 0, head * kChannels * 2);
+            if (head < kPeriodFrames) memset(gAudio.out, 0, (kPeriodFrames - head) * kChannels * 2);
+            // Late: the audio server is running and had not written the period yet (the five seconds kept after a stop do not count).
+            uint64_t recent = 0;
+            nanoseconds_to_absolutetime(100000000ULL, &recent);
+            if ((gAudio.want & ShengAudioOutputRunning) && mach_absolute_time() - gAudio.ctl->out_written_host < recent &&
+                gAudio.ctl->out_written < (n + 1) * kPeriodFrames) {
+                gAudio.ctl->out_late = gAudio.ctl->out_late + 1;
+            }
+            // A hole: a period the plug-in had written past that still holds 64 silent frames in a row while sound was playing.
+            else if ((gAudio.want & ShengAudioOutputRunning) && gAudio.ctl->out_written >= (n + 1) * kPeriodFrames) {
+                uint32_t run = 0, longest = 0, loud = 0;
+                for (uint32_t i = 0; i < kPeriodFrames; ++i) {
+                    const bool quiet = dst[2 * i] == 0 && dst[2 * i + 1] == 0;
+                    run = quiet ? run + 1 : 0;
+                    if (run > longest) longest = run;
+                    if (!quiet) loud++;
+                }
+                if (longest >= 64 && loud) gAudio.ctl->out_holes = gAudio.ctl->out_holes + 1;
+            }
+            notePeak(dst, kPeriodFrames * kChannels, 0);
+        }
     }
     cacheClean(dst, kPeriodBytes);
     if (!send(b, ar_write(b, sizeof b, kPort, (uint32_t)n, gAudio.dspAddr + slot * kPeriodBytes, gAudio.handle, kPeriodBytes))) return false;
@@ -717,7 +750,11 @@ void handle(const ArAnswer &a) {
         gAudio.done++;
         gAudio.ctl->out_frames = (gAudio.done - gAudio.first) * kPeriodFrames;
         if (gAudio.running) {
-            if (!gAudio.tone) syncPlayback();
+            if (!gAudio.tone && __atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE)) {
+                native_ioa2_on_output_dma(NATIVE_IOA2_ROUTE_SPEAKER, (gAudio.done - gAudio.first) * kPeriodFrames, mach_absolute_time());
+            } else if (!gAudio.tone) {
+                syncPlayback();
+            }
             while (gAudio.inFlight < kInFlight && submit(gAudio.next)) gAudio.next++;
         }
         if (gAudio.running && !gAudio.statusRead && gAudio.done - gAudio.first == 10) {readAmpStatus(); gAudio.statusRead = true;}
@@ -734,12 +771,14 @@ void serve(uint32_t ms) {
     for (;;) {
         const uint32_t want = __atomic_load_n(&gAudio.want, __ATOMIC_ACQUIRE);
         if (!ms) {
+            const bool ioa2Want = __atomic_load_n(&gIoa2.speaker_running, __ATOMIC_ACQUIRE) != 0;
             // The path stays up kKeepMs after the plug-in stops: the amplifiers' power-up would cut the start of the next sound.
-            if (want & ShengAudioOutputRunning) {gAudio.stopAsked = 0; if (!gAudio.running) startOutput();}
+            if (ioa2Want || (want & ShengAudioOutputRunning)) {gAudio.stopAsked = 0; if (!gAudio.running) startOutput();}
             else if (gAudio.running && !gAudio.stopAsked) gAudio.stopAsked = nowMs();
             else if (gAudio.running && nowMs() - gAudio.stopAsked >= kKeepMs) {gAudio.stopAsked = 0; stopOutput();}
             if ((want & ShengAudioInputRunning) && !gAudio.capturing) startInput();
             if (!(want & ShengAudioInputRunning) && gAudio.capturing) stopInput();
+            if (__atomic_load_n(&gIoa2.published, __ATOMIC_ACQUIRE)) native_ioa2_audio_tick();
         }
         ArAnswer a;
         if (nextAnswer(a, gAudio.running || gAudio.capturing ? 100 : 1000)) handle(a);
@@ -1093,12 +1132,14 @@ bool micBringUp() {
 }
 
 bool publishService() {
-    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
-    if (!handle) return false;
-    native_audio_service_static_init();
-    if (OSMetaClass::postModLoad(handle)) return false;
-    sheng_audio_service_start();
-    return true;
+    NativeIOA2Config cfg;
+    native_ioa2_config_init_defaults(&cfg);
+    native_ioa2_config_set_slew_19_2mhz(&cfg);
+    cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
+    cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER;
+    cfg.speaker_channels = kChannels;
+    cfg.service_counters = native_audio_service;
+    return native_ioa2_audio_publish_into(&cfg, &gIoa2) == 0;
 }
 
 void audioThread(void *, wait_result_t) {
