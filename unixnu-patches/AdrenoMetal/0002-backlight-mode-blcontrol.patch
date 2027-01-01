@@ -1,0 +1,41 @@
+diff --git a/NativeAdrenoMetalPlugin.mm b/NativeAdrenoMetalPlugin.mm
+index eb6395a..6ad0200 100644
+--- a/NativeAdrenoMetalPlugin.mm
++++ b/NativeAdrenoMetalPlugin.mm
+@@ -988,3 +988,36 @@ __attribute__((constructor)) static void freeWakeupFromBootArgs() {
+     os_log(OS_LOG_DEFAULT, "NativeAdrenoMetal: free wakeup on (%.2f ms)", refresh * 1e3);
+ }
+ #endif
++
++#if !TARGET_OS_OSX
++// CoreBrightness on iOS/iPadOS 27 selects VMBLControl when MobileGestalt reports IsVirtualDevice
++// (ADT vmm-present), dropping every brightness request. Only backboardd's choice changes:
++// -[BrightnessSystemInternal initBLControl:] receives mode 1 (physical BLControl) instead of 3.
++#include <objc/runtime.h>
++
++static BOOL (*gOriginalInitBLControl)(id, SEL, long long) = nullptr;
++
++static BOOL unixnuInitBLControl(id self, SEL command, long long mode) {
++    return gOriginalInitBLControl(self, command, mode == 3 ? 1 : mode);
++}
++
++__attribute__((constructor)) static void unixnuBacklightMode() {
++    const char *prog = getprogname();
++    if (!prog || strcmp(prog, "backboardd") != 0) return;
++    @autoreleasepool {
++        dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_NOW);
++        Class cls = objc_getClass("BrightnessSystemInternal");
++        Method method = cls ? class_getInstanceMethod(cls, sel_registerName("initBLControl:")) : nullptr;
++        char type[16] = "";
++        if (method) method_getArgumentType(method, 2, type, sizeof(type));
++        if (!method || method_getNumberOfArguments(method) != 3 || !type[0] || !strchr("qQlL", type[0])) {
++            NSLog(@"[UniXNU backlight] initBLControl: ABI mismatch; inactive");
++            return;
++        }
++        // Keep the ObjC IMP call signature unchanged so arm64e PAC signing matches the runtime.
++        gOriginalInitBLControl = reinterpret_cast<BOOL (*)(id, SEL, long long)>(
++            method_setImplementation(method, reinterpret_cast<IMP>(unixnuInitBLControl)));
++        NSLog(@"[UniXNU backlight] physical brightness control selected");
++    }
++}
++#endif

@@ -103,16 +103,14 @@ extern "C" int aston_panel_open(void) {
     return 0;
 }
 
-// The panel's brightness, 0..4094: page 0 (FF 08 38 00), then 51 hi lo. On a thread or work loop: it waits up to 50 ms per packet.
+// The panel's brightness, 1..4094: DCS 0x51 (51 hi lo, exact 3 bytes). On a thread or work loop: it waits up to 50 ms per packet.
 extern "C" int aston_panel_level(uint32_t level) {
     if (!gDsi) return -1;
     if (level < kMinLevel) level = kMinLevel;
     if (level > kMaxLevel) level = kMaxLevel;
-    const uint32_t page[2] = {longHeader(4), 0xffu | 0x08u << 8 | 0x38u << 16 | 0x00u << 24};
-    const uint32_t brightness[2] = {longHeader(3), 0x51u | ((level >> 8) & 0xffu) << 8 | (level & 0xffu) << 16 | 0xffu << 24};
+    const uint32_t brightness[2] = {longHeader(3), 0x51u | ((level >> 8) & 0xffu) << 8 | (level & 0xffu) << 16};
     IOLockLock(gLock);
-    int rc = sendPacket(page, 2);
-    if (!rc) rc = sendPacket(brightness, 2);
+    int rc = sendPacket(brightness, 2);
     IOLockUnlock(gLock);
     if (!rc) aston_panel_stats[9] = (int32_t)level;
     return rc;
