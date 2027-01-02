@@ -97,6 +97,15 @@ jobs:
           ref: 6b3d90b79e191e08171bfedd3980234a7e49d340
           path: Mu-Silicium
           sparse-checkout: Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib
+      - name: restore x86_64 LLVM & Vulkan SDK cache
+        id: x86_64-tools-cache
+        if: runner.arch == 'X64'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/unixnu-x86_64-tools/llvm
+            ~/.cache/unixnu-x86_64-tools/vulkan-sdk
+          key: unixnu-x86_64-tools-${{ runner.os }}-${{ runner.arch }}-llvm21-vulkansdk-v1
       - name: tools
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,30 +121,45 @@ jobs:
             # Homebrew dropped macOS x86_64 bottles, so building llvm+z3 from source takes 3-5h.
             # Install prebuilt LLVM >=21 tools + LLD (llvm-as with captures(none) support, llvm-objcopy, lld-link, etc.) from conda-forge (~20s).
             # Intentionally omit conda-forge clang so Apple Xcode clang (/usr/bin/clang) stays first on PATH for macOS/iOS SDK framework headers.
-            llvm_dir="$RUNNER_TEMP/llvm"
-            curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$llvm_dir" -c conda-forge "llvm-tools>=21" "lld>=21"
+            llvm_dir="$HOME/.cache/unixnu-x86_64-tools/llvm"
+            if [ -x "$llvm_dir/bin/llvm-as" ] && [ -x "$llvm_dir/bin/lld-link" ]; then
+              echo "Reusing cached x86_64 LLVM >=21 from $llvm_dir"
+            else
+              rm -rf "$llvm_dir"
+              mkdir -p "$(dirname "$llvm_dir")"
+              curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+              "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$llvm_dir" -c conda-forge "llvm-tools>=21" "lld>=21"
+            fi
             mkdir -p "$HB/opt"
             ln -sfn "$llvm_dir" "$HB/opt/llvm"
             ln -sfn "$llvm_dir" "$HB/opt/lld"
             "$HB/opt/llvm/bin/llvm-as" --version
             echo 'define void @t(ptr captures(none) %p) { ret void }' | "$HB/opt/llvm/bin/llvm-as" -o /dev/null
             # Download official LunarG Vulkan SDK (universal macOS prebuilt) for glslangValidator, glslc, spirv-val (~25s, zero compile).
-            vk_zip="$RUNNER_TEMP/vulkan_sdk.zip"
-            vk_dl="$RUNNER_TEMP/vk_dl"
-            vk_root="$RUNNER_TEMP/vulkan-sdk"
-            curl -fsSL -o "$vk_zip" "https://sdk.lunarg.com/sdk/download/latest/mac/vulkan_sdk.zip"
-            unzip -q "$vk_zip" -d "$vk_dl"
-            rm -f "$vk_zip"
-            ls -la "$vk_dl"
-            vk_app=$(find "$vk_dl" -maxdepth 3 -name "*.app" -type d | head -1)
-            [ -n "$vk_app" ] || { echo "::error::No .app found in Vulkan SDK archive"; exit 1; }
-            vk_bin=$(find "$vk_app/Contents/MacOS" -maxdepth 1 -type f | head -1)
-            [ -n "$vk_bin" ] || { echo "::error::No installer binary in $vk_app/Contents/MacOS"; exit 1; }
-            chmod +x "$vk_bin"
-            "$vk_bin" --root "$vk_root" --accept-licenses --default-answer --confirm-command install
-            rm -rf "$vk_dl"
-            vk_bindir=$(dirname "$(find "$vk_root" -name glslc -type f | head -1)")
+            vk_root="$HOME/.cache/unixnu-x86_64-tools/vulkan-sdk"
+            vk_glslc=$(find "$vk_root" -name glslc -type f 2>/dev/null | head -1)
+            if [ -n "$vk_glslc" ] && [ -x "$vk_glslc" ]; then
+              echo "Reusing cached Vulkan SDK from $vk_root"
+            else
+              rm -rf "$vk_root"
+              mkdir -p "$(dirname "$vk_root")"
+              vk_zip="$RUNNER_TEMP/vulkan_sdk.zip"
+              vk_dl="$RUNNER_TEMP/vk_dl"
+              curl -fsSL -o "$vk_zip" "https://sdk.lunarg.com/sdk/download/latest/mac/vulkan_sdk.zip"
+              unzip -q "$vk_zip" -d "$vk_dl"
+              rm -f "$vk_zip"
+              ls -la "$vk_dl"
+              vk_app=$(find "$vk_dl" -maxdepth 3 -name "*.app" -type d | head -1)
+              [ -n "$vk_app" ] || { echo "::error::No .app found in Vulkan SDK archive"; exit 1; }
+              vk_bin=$(find "$vk_app/Contents/MacOS" -maxdepth 1 -type f | head -1)
+              [ -n "$vk_bin" ] || { echo "::error::No installer binary in $vk_app/Contents/MacOS"; exit 1; }
+              chmod +x "$vk_bin"
+              "$vk_bin" --root "$vk_root" --accept-licenses --default-answer --confirm-command install
+              rm -rf "$vk_dl"
+              vk_glslc=$(find "$vk_root" -name glslc -type f | head -1)
+            fi
+            [ -n "$vk_glslc" ] || { echo "::error::glslc not found under $vk_root"; exit 1; }
+            vk_bindir=$(dirname "$vk_glslc")
             echo "Vulkan SDK bin dir: $vk_bindir"
             ls -la "$vk_bindir/glslangValidator" "$vk_bindir/glslc" "$vk_bindir/spirv-val"
             echo "$vk_bindir" >> "$GITHUB_PATH"
@@ -200,6 +224,14 @@ jobs:
           echo "host $(uname -m), Homebrew $HB, $(sysctl -n hw.ncpu) cpus"
           echo "iphoneos SDK $(xcrun --sdk iphoneos --show-sdk-version), macosx SDK $(xcrun --sdk macosx --show-sdk-version)"
           df -h "$GITHUB_WORKSPACE"
+      - name: save x86_64 LLVM & Vulkan SDK cache
+        if: runner.arch == 'X64' && steps.x86_64-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/unixnu-x86_64-tools/llvm
+            ~/.cache/unixnu-x86_64-tools/vulkan-sdk
+          key: unixnu-x86_64-tools-${{ runner.os }}-${{ runner.arch }}-llvm21-vulkansdk-v1
       - name: driver checkouts
         run: |
           bash UniXNU-aston/scripts/fetch-aston-drivers.sh UniXNU-aston
@@ -236,6 +268,33 @@ jobs:
           done
           cp ../UniXNU-aston/scripts/fileset-24A446-d94ap-symbols.json kits/XnuPrelink/fixtures/
           python3 -c "from pathlib import Path; p=Path('scripts/build-adreno-metal-bridge.py'); s=p.read_text(); s2=s.replace('timeout=1800', 'timeout=7200'); p.write_text(s2); print('Patched build-adreno-metal-bridge.py timeout=1800->7200:', s != s2)"
+      - name: metal bridge cache key
+        id: metal-bridge-key
+        working-directory: UniXNU
+        run: |
+          {
+            echo "arch=$(uname -m)"
+            echo "rust=1.98.0"
+            echo "target=ios27"
+            echo "component=$(git -C drivers/AdrenoMetal rev-parse HEAD)"
+            git -C drivers/AdrenoMetal diff HEAD -- bridge shaders
+            shasum -a 256 scripts/data/gpu-metal-vulkan-inputs.json scripts/build-adreno-metal-bridge.py
+            shasum -a 256 drivers/AdrenoMetal/bridge/*.rs drivers/AdrenoMetal/bridge/patches/*.patch drivers/AdrenoMetal/shaders/*.ll
+          } | shasum -a 256 | awk '{print "key=metal-bridge-ios27-" substr($1, 1, 24)}' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: metal-bridge-cache
+        with:
+          path: metal-bridge-cache/ios27
+          key: ${{ steps.metal-bridge-key.outputs.key }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-reg-${{ runner.arch }}-1.98.0-${{ hashFiles('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json') }}
+          restore-keys: |
+            cargo-reg-${{ runner.arch }}-1.98.0-
       - name: platform seed
         env:
           seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
@@ -305,8 +364,13 @@ jobs:
           # The Wi-Fi stack in the kernel (build-gop-legacy-display-27.py): room for its 75 KiB of __DATA comes from ShengUfs'
           # scratch buffer, now allocated at run time. Its firmware is not part of this build (root image object "Wifi").
           ASTON_WIFI: "1"
+          METAL_BRIDGE_CACHE_HIT: ${{ steps.metal-bridge-cache.outputs.cache-hit }}
         run: |
           trap 'df -h . || true' EXIT
+          if [ "$METAL_BRIDGE_CACHE_HIT" = "true" ] && [ -f "${GITHUB_WORKSPACE}/metal-bridge-cache/ios27/libadreno_metal_bridge.a" ] && [ -f "${GITHUB_WORKSPACE}/metal-bridge-cache/ios27/libadreno_metal_bridge.a.json" ]; then
+            export NMB_PREBUILT_BRIDGE="${GITHUB_WORKSPACE}/metal-bridge-cache/ios27/libadreno_metal_bridge.a.json"
+            echo "Using cached prebuilt Metal bridge: $NMB_PREBUILT_BRIDGE"
+          fi
           ./unixnu defconfig aston_ios27_defconfig -D ../UniXNU-aston
           ./unixnu fetch -D ../UniXNU-aston
           ./unixnu ipsw fetch -D ../UniXNU-aston
@@ -314,6 +378,17 @@ jobs:
           args=()
           if [ "$INIT_DATA" = true ]; then args+=(--init-data); fi
           ./unixnu build kernel payload -D ../UniXNU-aston "${args[@]}"
+      - name: stage metal bridge cache
+        if: steps.metal-bridge-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/build/adreno-metal-bridge/ios27/libadreno_metal_bridge.a.json') != ''
+        run: |
+          mkdir -p metal-bridge-cache/ios27
+          cp -f UniXNU/build/adreno-metal-bridge/ios27/libadreno_metal_bridge.a metal-bridge-cache/ios27/
+          cp -f UniXNU/build/adreno-metal-bridge/ios27/libadreno_metal_bridge.a.json metal-bridge-cache/ios27/
+      - uses: actions/cache/save@v4
+        if: steps.metal-bridge-cache.outputs.cache-hit != 'true' && hashFiles('metal-bridge-cache/ios27/libadreno_metal_bridge.a.json') != ''
+        with:
+          path: metal-bridge-cache/ios27
+          key: ${{ steps.metal-bridge-key.outputs.key }}
       - name: Ace 3 menu
         # Default to "iOS diag (logs)" (xnu-diag) so BootLog records the sys, power, audio and wifi groups by default;
         # "Switch to slot B" remains in the menu as the way back to Android.
@@ -438,21 +513,25 @@ jobs:
           repository: talzhao/uefi-aston
           path: uefi-aston
           submodules: false
-          fetch-depth: 0
+          fetch-depth: 1
 
-      - name: Init Project Mu & OpenSSL submodules
-        working-directory: uefi-aston
+      - name: Compute UEFI & TianoCompress cache key
+        id: uefi-cache-key
         run: |
-          for sub in Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl; do
-            git submodule update --init --recursive --depth 1 -- "$sub"
-          done
+          {
+            echo "uefi=$(git -C uefi-aston rev-parse HEAD)"
+            echo "unixnu-boot=8d507acef18c003e276199af3a72edecf27fa881"
+            [ -f uefi-aston/xigua-stage1.patch ] && sha256sum uefi-aston/xigua-stage1.patch
+            sha256sum uefi-aston/Resources/DTBs/xigua-fdt.dtb
+          } | sha256sum | awk '{print "key=uefi-xigua-stage1-" substr($1, 1, 24)}' >> "$GITHUB_OUTPUT"
 
-      - name: Sparse-checkout Device-Binaries (aston + generic only)
-        working-directory: uefi-aston
-        run: |
-          rm -rf Binaries
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/Project-Silicium/Device-Binaries.git Binaries
-          git -C Binaries sparse-checkout set aston generic
+      - uses: actions/cache/restore@v4
+        id: uefi-cache
+        with:
+          path: |
+            uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+            uefi-cache/TianoCompress
+          key: ${{ steps.uefi-cache-key.outputs.key }}
 
       - name: Checkout UniXNU core (8d507ac for UniXNURamDiskDxe + uefi-chunks bootimg)
         uses: actions/checkout@v4
@@ -462,12 +541,39 @@ jobs:
           path: UniXNU-boot
           submodules: false
 
+      - name: Install pack dependencies (UEFI cache hit)
+        if: steps.uefi-cache.outputs.cache-hit == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends device-tree-compiler llvm clang
+          sudo install -m 0755 uefi-cache/TianoCompress /usr/local/bin/TianoCompress
+          ls -lh uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+          which TianoCompress clang llvm-objcopy llvm-nm
+
+      - name: Init Project Mu & OpenSSL submodules
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
+        working-directory: uefi-aston
+        run: |
+          for sub in Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl; do
+            git submodule update --init --recursive --depth 1 -- "$sub"
+          done
+
+      - name: Sparse-checkout Device-Binaries (aston + generic only)
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
+        working-directory: uefi-aston
+        run: |
+          rm -rf Binaries
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Project-Silicium/Device-Binaries.git Binaries
+          git -C Binaries sparse-checkout set aston generic
+
       - name: Init DarwinBoot submodule in UniXNU-boot
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         working-directory: UniXNU-boot
         run: |
           git submodule update --init --recursive -- drivers/DarwinBoot
 
       - name: Apply xigua-stage1.patch and select PJA110 DTB
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         working-directory: uefi-aston
         run: |
           if [ -f xigua-stage1.patch ] && ! git apply --reverse --check xigua-stage1.patch >/dev/null 2>&1; then
@@ -476,6 +582,7 @@ jobs:
           cp -f Resources/DTBs/xigua-fdt.dtb Resources/DTBs/aston.dtb
 
       - name: Install build dependencies
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         working-directory: uefi-aston
         run: |
           sudo apt-get update
@@ -483,11 +590,13 @@ jobs:
           sudo apt-get install -y device-tree-compiler llvm clang
 
       - name: Set up Python 3.12
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install Python dependencies
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         working-directory: uefi-aston
         run: |
           python -m venv .venv
@@ -496,6 +605,7 @@ jobs:
           python -m pip install -r pip-requirements.txt
 
       - name: Build Stage-1 verified SILICIUM_UEFI.fd
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         working-directory: uefi-aston
         env:
           UNIXNU_ROOT: ${{ github.workspace }}/UniXNU-boot
@@ -504,10 +614,21 @@ jobs:
           python build_uefi.py -d aston -m 0 -r DEBUG
 
       - name: Build TianoCompress from Mu_Basecore BaseTools
+        if: steps.uefi-cache.outputs.cache-hit != 'true'
         run: |
           make -C uefi-aston/Mu_Basecore/BaseTools/Source/C -j"$(nproc)"
-          sudo install -m 0755 uefi-aston/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress /usr/local/bin/TianoCompress
+          mkdir -p uefi-cache
+          cp -f uefi-aston/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress uefi-cache/TianoCompress
+          sudo install -m 0755 uefi-cache/TianoCompress /usr/local/bin/TianoCompress
           which TianoCompress
+
+      - uses: actions/cache/save@v4
+        if: steps.uefi-cache.outputs.cache-hit != 'true' && hashFiles('uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd') != '' && hashFiles('uefi-cache/TianoCompress') != ''
+        with:
+          path: |
+            uefi-aston/Build/astonPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+            uefi-cache/TianoCompress
+          key: ${{ steps.uefi-cache-key.outputs.key }}
 
       - name: Pack boot-xigua-ios27.img (header v4 + embedded uefi-chunks payload)
         run: |
