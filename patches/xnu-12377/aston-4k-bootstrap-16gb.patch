@@ -6,11 +6,11 @@
  #elif !defined(APPLE_ARM64_ARCH_FAMILY) && !__ARM_16K_PG__
 -/* Native 4 KiB: two roots plus up to seven L2 pages per 6 GiB mapping.
 - * The physical and virtual bases may each straddle an extra 1 GiB region.
-+/* Native 4 KiB: two roots plus up to seventeen L2 pages per 16 GiB mapping
-+ * (2 + 17 + 17 = 36 pages, 4 pages headroom for V=P + KVA dual mapping).
++/* Native 4 KiB: two roots plus up to thirteen L2 pages per 12 GiB mapping
++ * (2 + 13 + 13 = 28 pages, tightened from 40 for 24A446 prelink fit).
   */
 -#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 16)
-+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 40)
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 28)
  #else /* defined(ARM_LARGE_MEMORY) */
  #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
  #endif /* defined(ARM_LARGE_MEMORY) */
