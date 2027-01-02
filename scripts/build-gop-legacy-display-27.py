@@ -303,6 +303,8 @@ def compile_cpp(src, dst, extra=()):
             i += 1
         elif value == '-Xclang' and args[i + 1].startswith('-W'):
             i += 1
+        elif value == '-c' and '-S' in extra:
+            pass
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
@@ -546,7 +548,15 @@ ioa2_kc_candidates = [
 ]
 ioa2_kc_candidates += sorted((ROOT / '.cache/firmware/kernelcache.macho').glob('*')) if (ROOT / '.cache/firmware/kernelcache.macho').is_dir() else []
 ioa2_kc_candidates += sorted(ROOT.glob('**/kernelcache.decompressed'))
-ioa2_kc = next((p for p in ioa2_kc_candidates if p.is_file()), None)
+def _is_macho64_le(path):
+    try:
+        with path.open('rb') as f:
+            return f.read(4) == b'\xcf\xfa\xed\xfe'
+    except OSError:
+        return False
+
+
+ioa2_kc = next((p for p in ioa2_kc_candidates if p.is_file() and _is_macho64_le(p)), None)
 ioa2_patch_cmd = ['python3', IOA2 / 'scripts/patch_ioa2_asm.py', '--in', ioa2_raw_s, '--out', ioa2_patched_s]
 if ioa2_kc is not None:
     print(f'NativeIOA2Audio: verifying PAC vtable against {ioa2_kc}')
