@@ -8,3 +8,4 @@ drivers/QcomDwc3             https://github.com/UniXNU/QcomDwc3.git           e4
 drivers/ShengHidInput        https://github.com/UniXNU/ShengHidInput.git      71a40e76daeae1bb4127546f96ffa7339c7a06ff
 drivers/ShengNovatekTouch    https://github.com/UniXNU/ShengNovatekTouch.git  3b44b1b7603eaadae942ea44ddc51bdcc48ad060
 drivers/ShengPreflight       https://github.com/UniXNU/ShengPreflight.git     9cfc8d2c8d77f2008ba228fa6eff83d2c7ab7fd2
+drivers/QcomIris             https://github.com/UniXNU/QcomIris.git           3944d594347d39c4723e6fb41ac37018483e13e5

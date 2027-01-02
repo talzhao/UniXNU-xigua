@@ -500,6 +500,7 @@ extern void native_keystore_probe(void);
 extern void native_touch_probe(void);
 extern void sheng_cpufreq_probe(void);
 extern void sheng_gpu_power_probe(void);
+extern "C" void sheng_video_probe(void) __attribute__((weak_import));
 extern void sheng_wifi_probe(void) __attribute__((weak_import));  // absent without ASTON_WIFI=1
 extern void sheng_bluetooth_probe(void) __attribute__((weak_import));
 extern void sheng_usb_probe(void) __attribute__((weak_import));
@@ -522,6 +523,7 @@ void native_legacy_display_late_probe(void) {
     native_keystore_probe();
     sheng_cpufreq_probe();
     sheng_gpu_power_probe();
+    if (sheng_video_probe) sheng_video_probe();
     native_touch_probe();
     if (sheng_wifi_probe) sheng_wifi_probe();
     if (sheng_bluetooth_probe) sheng_bluetooth_probe();
