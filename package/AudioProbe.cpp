@@ -712,9 +712,7 @@ void enableAmpsAfterClock() {
 
 void startOutput() {
     if (gAudio.running) return;
-    powerUpAmps();
-    if (!graphs(AR_OP_GRAPH_PREPARE) || !graphs(AR_OP_GRAPH_START)) {powerDownAmps(); return;}
-    enableAmpsAfterClock();
+    if (!graphs(AR_OP_GRAPH_PREPARE) || !graphs(AR_OP_GRAPH_START)) return;
     // The DSP plays the first period at once, so it is the period of the timeline that plays now; the ones queued behind it follow in
     // order. (i533 labelled it kLeadFrames later, so every period was taken before the audio server wrote it: gaps, stutter and pops.)
     ShengAudioControl *c = gAudio.ctl;
@@ -727,6 +725,9 @@ void startOutput() {
     gAudio.statusRead = false;
     gAudio.running = true;
     while (gAudio.inFlight < kInFlight && submit(gAudio.next)) gAudio.next++;
+    // Bring up TFA9874 amps only after MI2S clocks and initial PCM periods are running.
+    powerUpAmps();
+    enableAmpsAfterClock();
     __atomic_or_fetch(&c->state, ShengAudioOutputRunning, __ATOMIC_ACQ_REL);
     native_audio_stats[14] = native_audio_stats[14] + 1;
 }
@@ -1205,8 +1206,10 @@ bool publishService() {
     native_ioa2_config_init_defaults(&cfg);
     native_ioa2_config_set_slew_19_2mhz(&cfg);
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
-    cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER;
-    cfg.speaker_channels = kChannels;
+    cfg.endpoint_mask = NATIVE_IOA2_EP_ALL;
+    cfg.speaker_channels = 2u;
+    cfg.receiver_channels = 1u;
+    cfg.mic_channels = 1u;
     cfg.service_counters = native_audio_service;
     return native_ioa2_audio_publish_into(&cfg, &gIoa2) == 0;
 }

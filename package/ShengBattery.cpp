@@ -94,8 +94,9 @@ class ShengBattery : public IOPMPowerSource {
     ShengAdspChannel *channel = nullptr;
     IOTimerEventSource *ucsiTimer = nullptr;
     uint8_t ucsiOut[kMessage];
-    // The gauge path (sheng-battery=2).
-    bool gaugeMode = false;
+    // The gauge path (sheng-battery=2): fused with ADSP battmgr/UCSI when available.
+    bool gaugeMode = false, gaugeHasCharge = false;
+    ShengBatterySnapshot gaugeSnap = {};
     IOMemoryMap *gaugeMaps[AgbWinCount] = {};
     volatile uint8_t *gaugeVa[AgbWinCount] = {};
     IOTimerEventSource *gaugeTimer = nullptr;
@@ -194,6 +195,18 @@ class ShengBattery : public IOPMPowerSource {
     void publish() {
         ShengBatterySnapshot s;
         sheng_battmgr_snapshot(&bm, &s);
+        if (gaugeHasCharge) {
+            s.percent = gaugeSnap.percent;
+            s.voltage_mv = gaugeSnap.voltage_mv;
+            s.current_ma = gaugeSnap.current_ma;
+            s.temperature = gaugeSnap.temperature;
+            s.temperature_valid = gaugeSnap.temperature_valid;
+            s.raw_mah = gaugeSnap.raw_mah;
+            s.full_mah = gaugeSnap.full_mah;
+            s.design_mah = gaugeSnap.design_mah;
+            s.cycles = gaugeSnap.cycles;
+            s.charge_known = true;
+        }
         publishSnapshot(s, true);
     }
     // The properties from a snapshot, whichever path made it (dsp: the battery manager's, with its raw and charger records).
@@ -234,10 +247,10 @@ class ShengBattery : public IOPMPowerSource {
         }
         native_battery_stats[1] = s.percent; native_battery_stats[2] = s.voltage_mv; native_battery_stats[3] = s.current_ma;
         native_battery_stats[4] = s.temperature;
-        native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | (dsp ? bm.enabled : 0) << 4;
-        native_battery_stats[10] = dsp && (bm.valid >> BmUsbType) & 1 ? bm.value[BmUsbType] : -1;
+        native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | (wasUp && bm.enabled ? 1 : 0) << 4;
+        native_battery_stats[10] = (wasUp && ((bm.valid >> BmUsbType) & 1)) ? bm.value[BmUsbType] : -1;
         native_battery_stats[11] = s.full_mah; native_battery_stats[12] = s.design_mah; native_battery_stats[13] = s.cycles;
-        if (dsp) recordRaw();
+        if (dsp && !gaugeHasCharge) recordRaw();
         if (!published && !s.charge_known) return;  // no charge reading yet: 0 % would read as an empty battery
         if (!published) {
             // The properties are in place before anyone finds the service.
@@ -292,11 +305,22 @@ class ShengBattery : public IOPMPowerSource {
             if (!length) break;
             if (qcom_ucsi_receive && length >= 4 && (data[0] | data[1] << 8 | data[2] << 16 | (uint32_t)data[3] << 24) == 32779u) {
                 self->ucsiSend(qcom_ucsi_receive(data, length, self->ucsiOut));
+                // Push immediate status update to IOPMPowerSource before waiting for battmgr round-trip.
+                self->publish();
+                sheng_battmgr_refresh(&self->bm, false);
+                self->pump();
+                self->refresh->setTimeoutMS(kRefreshMs);
                 continue;
             }
+            const uint32_t prevNotifications = self->bm.notifications;
             const int result = sheng_battmgr_receive(&self->bm, data, length);
             if (result == BmAnswer || result == BmCycleDone) self->request->cancelTimeout();
             self->handle(result);
+            if (self->bm.notifications != prevNotifications) {
+                sheng_battmgr_refresh(&self->bm, false);
+                self->pump();
+                self->refresh->setTimeoutMS(kRefreshMs);
+            }
         }
     }
     static void requestAction(OSObject *owner, IOTimerEventSource *) {
@@ -352,18 +376,29 @@ class ShengBattery : public IOPMPowerSource {
         self->gaugeCounters(result);
         ShengBatterySnapshot s;
         aston_gauge_snapshot(&self->gauge, &s);
+        if (s.charge_known) {self->gaugeSnap = s; self->gaugeHasCharge = true;}
+        if (self->wasUp && self->bm.valid) {
+            ShengBatterySnapshot d;
+            sheng_battmgr_snapshot(&self->bm, &d);
+            s.external = d.external;
+            s.charging = d.charging;
+            s.fully_charged = d.fully_charged;
+            s.adapter_family = d.adapter_family;
+            s.adapter_watts = d.adapter_watts;
+            s.adapter_mv = d.adapter_mv;
+            s.adapter_ma = d.adapter_ma;
+        }
         self->publishSnapshot(s, false);
         if (s.charge_known && aston_soc_backup_note) aston_soc_backup_note(s.percent);
         sender->setTimeoutMS(self->published ? kGaugeMs : kGaugeFirstMs);
     }
 
 public:
-    // sheng-battery=2: the values from the fuel gauge over I2C, without the DSP.
-    bool startGauge() {
+    bool initGaugeOnLoop() {
+        if (!loop) return false;
         gaugeMode = true;
-        loop = IOWorkLoop::workLoop();
         gaugeTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::gaugeAction);
-        if (!loop || !gaugeTimer || loop->addEventSource(gaugeTimer) != kIOReturnSuccess) return false;
+        if (!gaugeTimer || loop->addEventSource(gaugeTimer) != kIOReturnSuccess) return false;
         for (unsigned w = 0; w < AgbWinCount; ++w) {
             IODeviceMemory *memory = IODeviceMemory::withRange(kGaugeWindows[w].phys, kGaugeWindows[w].size);
             if (!memory) return false;
@@ -372,9 +407,17 @@ public:
             if (!gaugeMaps[w]) return false;
             gaugeVa[w] = reinterpret_cast<volatile uint8_t *>(gaugeMaps[w]->getVirtualAddress());
         }
-        native_battery_stats[0] = 2;
         gaugeTimer->setTimeoutMS(1000);
         return true;
+    }
+
+    // sheng-battery=2: fuel gauge over I2C, fused with ADSP battmgr/UCSI for charging control & charger state.
+    bool startGauge() {
+        const bool dspOk = startBattery();
+        if (!loop) loop = IOWorkLoop::workLoop();
+        const bool gaugeOk = initGaugeOnLoop();
+        if (!dspOk && gaugeOk) native_battery_stats[0] = 2;
+        return dspOk || gaugeOk;
     }
 
     bool startBattery() {
