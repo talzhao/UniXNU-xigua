@@ -144,6 +144,8 @@ kernel_args = [
   # No sheng-staged-apps: on 27 the deletable system apps come through the staged apps union, and a copy in Data makes the
   # first-boot migration install them as system app upgrades, which installd refuses ("System app upgrade is missing upgrade
   # entitlement"; iPadOS boot 6, DMLastMigrationResults success = false).
+  # Cap VM compressor pool to 2 GiB (524288 x 4 KiB) so 12 GiB DRAM does not exhaust the 4K kernel_map hole in kmem_range_init.
+  "vm_compression_limit=524288",
   "no-lc=1", "vsync=60", "vsync-fixed=1", "sheng-disable-watchdogd=1", "sheng-lite=1",
 ]
 
