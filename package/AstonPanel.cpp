@@ -117,16 +117,6 @@ static const uint8_t kAa536Timing120[] = {
 };
 static_assert(sizeof(kAa536Timing120) == 337, "AA536 sa_fhd_120 timing-switch-command size");
 
-// Live DT timing@sa_fhd_120/qcom,mdss-dsi-timming-pwm-switch-low-command (49 B, 5 packets: f0 / 6f 11 / b2 0f / 6f 12 / b2 17).
-static const uint8_t kAa536PwmLow[] = {
-    0x39, 0x00, 0x00, 0x40, 0x00, 0x00, 0x06, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x00,
-    0x39, 0x00, 0x00, 0x40, 0x00, 0x00, 0x02, 0x6f, 0x11,
-    0x39, 0x00, 0x00, 0x40, 0x00, 0x00, 0x02, 0xb2, 0x0f,
-    0x39, 0x00, 0x00, 0x40, 0x00, 0x00, 0x02, 0x6f, 0x12,
-    0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xb2, 0x17,
-};
-static_assert(sizeof(kAa536PwmLow) == 49, "AA536 timming-pwm-switch-low-command size");
-
 // Send a DT command sequence one packet at a time (no flags & 0x40 multi-packet batching).
 // Strictly sleeps wait_ms after each command and stops immediately on the first failure.
 bool sendCmdSequence(const uint8_t *buf, size_t size, int32_t &sent, int32_t &batches, int32_t &failed, int32_t &failIdx) {
@@ -180,8 +170,6 @@ extern "C" int aston_panel_apply_120hz(void) {
     IOLockLock(gLock);
     if (!sendCmdSequence(kAa536Timing120, sizeof(kAa536Timing120), sent, batches, failed, failIdx)) {
         failSeq = 1;
-    } else if (!sendCmdSequence(kAa536PwmLow, sizeof(kAa536PwmLow), sent, batches, failed, failIdx)) {
-        failSeq = 2;
     }
     IOLockUnlock(gLock);
     aston_panel_120hz[0] = sent;
@@ -190,7 +178,7 @@ extern "C" int aston_panel_apply_120hz(void) {
     aston_panel_120hz[3] = 1;
     aston_panel_120hz[4] = failSeq;
     aston_panel_120hz[5] = failIdx;
-    IOLog("[panel] AA536 120Hz timing+pwm: sent=%d batches=%d failed=%d fail_seq=%d fail_idx=%d\n",
+    IOLog("[panel] AA536 120Hz timing: sent=%d batches=%d failed=%d fail_seq=%d fail_idx=%d\n",
           sent, batches, failed, failSeq, failIdx);
     return failed ? -1 : 0;
 }
