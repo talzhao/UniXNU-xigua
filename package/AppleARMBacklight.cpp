@@ -116,7 +116,7 @@ class ShengBacklight : public IOService {
     uint64_t start = 0, period = 0;
     bool irqMode = false, published = false, quietWait = false, waitingWake = false;
 
-    static uint32_t shownFrames() {return &native_legacy_swapstat ? native_legacy_swapstat[9] : 0;}
+    static uint32_t shownFrames() {return &native_legacy_swapstat ? (native_legacy_swapstat[7] + native_legacy_swapstat[9]) : 0;}
     static uint64_t now() {return mach_absolute_time();}
     static uint64_t after(uint32_t ms) {uint64_t delta = 0; nanoseconds_to_absolutetime((uint64_t)ms * NSEC_PER_MSEC, &delta); return now() + delta;}
 
