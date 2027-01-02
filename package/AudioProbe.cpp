@@ -441,21 +441,21 @@ void readAmpStatus() {
         if (!(native_audio_stats[6] & (1 << amp))) continue;
         const uint8_t address = tfa9874_amp_address(amp);
         uint16_t status = 0;
-        if (!tfaReadReg(address, TFA9874_REG_STATUS0, &status)) continue;
-        if (!(status & TFA9874_STATUS_AMPS)) {
+        if (!tfaReadReg(address, TFA9874_REG_STATUS1, &status)) continue;
+        if (!(status & TFA9874_STATUS1_AMPS)) {
             uint16_t r01 = 0;
             if (tfaReadReg(address, 0x01, &r01) && !(r01 & 0x0004u)) {
                 if (tfaWriteReg(address, 0x01, static_cast<uint16_t>(r01 | 0x0004u))) {
                     r01Fixed |= 1u << amp;
                     IOSleep(25);
-                    tfaReadReg(address, TFA9874_REG_STATUS0, &status);
+                    tfaReadReg(address, TFA9874_REG_STATUS1, &status);
                 }
             }
         }
         native_audio_amps[amp][2] = status;
-        native_audio_amps[amp][3] = (status & TFA9874_STATUS_AMPS) ? 1u : 0u;
-        if (status & TFA9874_STATUS_CLKS) locked |= 1 << amp;
-        if (status & TFA9874_STATUS_AMPS) ampsReady |= 1u << amp;
+        native_audio_amps[amp][3] = (status & TFA9874_STATUS1_AMPS) ? 1u : 0u;
+        if (status & TFA9874_STATUS1_CLKS) locked |= 1 << amp;
+        if (status & TFA9874_STATUS1_AMPS) ampsReady |= 1u << amp;
         for (unsigned r = 0; r < 22; ++r) {
             uint16_t val = 0;
             if (tfaReadReg(address, static_cast<uint8_t>(r), &val)) {
@@ -693,12 +693,12 @@ void enableAmpsAfterClock() {
         const uint8_t address = tfa9874_amp_address(amp);
         uint16_t status = 0;
         for (unsigned tries = 0; tries < 10; ++tries) {
-            if (tfaReadReg(address, TFA9874_REG_STATUS0, &status) && (status & TFA9874_STATUS_CLKS)) break;
+            if (tfaReadReg(address, TFA9874_REG_STATUS1, &status) && (status & TFA9874_STATUS1_CLKS)) break;
             IOSleep(5);
         }
         uint16_t r00 = 0;
         if (tfaReadReg(address, 0x00, &r00)) {
-            tfaWriteReg(address, 0x00, static_cast<uint16_t>((r00 & ~0x0001u) | 0x0010u));
+            tfaWriteReg(address, 0x00, static_cast<uint16_t>((r00 & ~0x0001u) | 0x0018u));
         }
         uint16_t r01 = 0;
         if (tfaReadReg(address, 0x01, &r01) && !(r01 & 0x0004u)) {

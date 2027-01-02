@@ -95,7 +95,7 @@ static const Tfa9874Op kPowerUp[] = {
 };
 
 static const Tfa9874Op kPowerDown[] = {
-    TFA_BF(0x00, 4, 4, 0x0), /* Clear AMPE */
+    TFA_BF(0x00, 3, 3, 0x0), /* Clear AMPE */
     TFA_BF(0x00, 0, 0, 0x1), /* Set PWDN */
     TFA_US(2000),
 };

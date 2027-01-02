@@ -14,10 +14,18 @@ extern "C" {
 #define TFA9874_ADDR_RIGHT 0x35u
 
 /* STATUS_FLAGS0 (reg 0x10) */
-#define TFA9874_REG_STATUS0 0x10u
-#define TFA9874_STATUS_VDDS (1u << 0)
-#define TFA9874_STATUS_CLKS (1u << 1)
-#define TFA9874_STATUS_AMPS (1u << 14)
+#define TFA9874_REG_STATUS0    0x10u
+#define TFA9874_STATUS0_VDDS   (1u << 0)
+#define TFA9874_STATUS0_TDMERR (1u << 6)
+#define TFA9874_STATUS0_NOCLK  (1u << 7)
+
+/* STATUS_FLAGS1 (reg 0x11) */
+#define TFA9874_REG_STATUS1    0x11u
+#define TFA9874_STATUS1_PLLS   (1u << 6)
+#define TFA9874_STATUS1_CLKS   (1u << 7)
+#define TFA9874_STATUS1_SWS    (1u << 13)
+#define TFA9874_STATUS1_AMPS   (1u << 14)
+#define TFA9874_STATUS1_AREFS  (1u << 15)
 
 typedef enum {
     TFA9874_OP_WRITE = 0, /* Full 16-bit BE register write */
